@@ -2103,6 +2103,93 @@ async function handleCreateSchoolAdmin(event) {
 	// Biến cờ đánh dấu trạng thái cache của Thẻ 1
 	let isEntitiesCacheLoaded = false;
 
+	function saveAdminEntitiesToLocalStorage(orgId, entities) {
+		if (!orgId || !Array.isArray(entities)) return;
+		try {
+			localStorage.setItem(`adminEntitiesCache_${orgId}`, JSON.stringify(entities));
+		} catch (e) {
+			console.warn("[AdminEntitiesCache] Không thể lưu LocalStorage:", e);
+		}
+	}
+
+	function getAdminEntitiesFromLocalStorage(orgId) {
+		if (!orgId) return null;
+		try {
+			const raw = localStorage.getItem(`adminEntitiesCache_${orgId}`);
+			if (!raw) return null;
+			const parsed = JSON.parse(raw);
+			return Array.isArray(parsed) ? parsed : null;
+		} catch (e) {
+			console.warn("[AdminEntitiesCache] Lỗi đọc LocalStorage:", e);
+			return null;
+		}
+	}
+
+	// Nạp từ RAM -> LocalStorage (nếu có) và đồng bộ cache cho các thẻ
+	function ensureAdminEntitiesFromCache(orgId) {
+		if (!orgId) return null;
+
+		if (window.isEntitiesCacheLoaded === true && Array.isArray(window.currentLoadedEntities)) {
+			return window.currentLoadedEntities;
+		}
+
+		const localEntities = getAdminEntitiesFromLocalStorage(orgId);
+		if (Array.isArray(localEntities)) {
+			syncAllTabsUserCaches(orgId, localEntities);
+			return localEntities;
+		}
+		return null;
+	}
+
+	// Đồng bộ danh sách nhân sự từ 1 nguồn chuẩn vào toàn bộ RAM cache của các thẻ
+	function syncAllTabsUserCaches(orgId, entities) {
+		if (!orgId || !Array.isArray(entities)) return;
+
+		window.currentLoadedEntities = entities;
+		window.isEntitiesCacheLoaded = true;
+
+		// 1. Cache dùng chung
+		if (!window.cachedUsersMap || typeof window.cachedUsersMap !== "object") {
+			window.cachedUsersMap = {};
+		}
+		entities.forEach(item => {
+			const cacheItem = { ...item };
+			if (item.docId) window.cachedUsersMap[item.docId] = cacheItem;
+			if (item.code) window.cachedUsersMap[item.code] = cacheItem;
+			if (item.uid) window.cachedUsersMap[item.uid] = cacheItem;
+		});
+
+		// 2. Cache Thẻ 2 & Thẻ 3 (Assignments & Schema)
+		if (typeof syncAdminAssignmentsCacheFromEntities === "function") {
+			try { syncAdminAssignmentsCacheFromEntities(); } catch (e) {}
+		}
+
+		// 3. Cache Thẻ 5 - Section 1 Daily
+		window._sec1DailyUsersCache = window._sec1DailyUsersCache || {};
+		window._sec1DailyUsersCache[orgId] = window._sec1DailyUsersCache[orgId] || { byId: {}, byUid: {}, byCode: {} };
+		const sec1 = window._sec1DailyUsersCache[orgId];
+		sec1.byId = {}; sec1.byUid = {}; sec1.byCode = {};
+		entities.forEach(item => {
+			if (item.docId) sec1.byId[item.docId] = item;
+			if (item.uid) sec1.byUid[item.uid] = item;
+			if (item.code) sec1.byCode[item.code] = item;
+		});
+
+		// 4. Cache Thẻ 5 - Section 2 Weekly
+		window._sec2UsersCache = window._sec2UsersCache || {};
+		window._sec2UsersCache[orgId] = window._sec2UsersCache[orgId] || { byId: {}, byUid: {}, byCode: {} };
+		const sec2 = window._sec2UsersCache[orgId];
+		sec2.byId = {}; sec2.byUid = {}; sec2.byCode = {};
+		entities.forEach(item => {
+			if (item.docId) sec2.byId[item.docId] = item;
+			if (item.uid) sec2.byUid[item.uid] = item;
+			if (item.code) sec2.byCode[item.code] = item;
+		});
+	}
+
+	window.ensureAdminEntitiesFromCache = ensureAdminEntitiesFromCache;
+	window.syncAllTabsUserCaches = syncAllTabsUserCaches;
+
 	// Nạp danh sách thực thể (Đã tối ưu dùng Cache, có tham số forceRefresh để ép tải mới)
 	async function reloadAndRenderAdminEntityList(forceRefresh = false) {
 		const tbody = document.getElementById("entity-table-body");
@@ -2138,6 +2225,47 @@ async function handleCreateSchoolAdmin(event) {
 					'<tr><td colspan="5" style="text-align: center; color: red;">Không tìm thấy thông tin tổ chức!</td></tr>';
 				return;
 			}
+			
+			// 2.5. ƯU TIÊN ĐỌC TỪ LOCALSTORAGE KHI KHÔNG ÉP LÀM MỚI
+			/*
+			if (!forceRefresh) {
+				const localEntities = getAdminEntitiesFromLocalStorage(orgId);
+				if (Array.isArray(localEntities)) {
+					window.currentLoadedEntities = localEntities;
+					window.isEntitiesCacheLoaded = true;
+
+					// Đồng bộ các cache phụ trên RAM giống hệt luồng Firestore
+					if (!window.cachedUsersMap || typeof window.cachedUsersMap !== "object") {
+						window.cachedUsersMap = {};
+					}
+					localEntities.forEach(item => {
+						const cacheItem = { ...item };
+						if (item.docId) window.cachedUsersMap[item.docId] = cacheItem;
+						if (item.code) window.cachedUsersMap[item.code] = cacheItem;
+						if (item.uid) window.cachedUsersMap[item.uid] = cacheItem;
+					});
+
+					if (typeof syncAdminAssignmentsCacheFromEntities === "function") {
+						try { syncAdminAssignmentsCacheFromEntities(); } catch (e) {}
+					}
+
+					renderEntityTableRows(window.currentLoadedEntities);
+					console.log("⚡ [AdminEntities] Đã nạp danh sách từ LocalStorage:", localEntities.length);
+					return;
+				}
+			}
+			*/
+			if (!forceRefresh) {
+				const localEntities = getAdminEntitiesFromLocalStorage(orgId);
+				if (Array.isArray(localEntities)) {
+					syncAllTabsUserCaches(orgId, localEntities);
+					renderEntityTableRows(window.currentLoadedEntities);
+					console.log("⚡ [AdminEntities] Đã nạp danh sách từ LocalStorage:", localEntities.length);
+					return;
+				}
+			}
+
+
 
 			const db = firebase.firestore();
 
@@ -2187,7 +2315,9 @@ async function handleCreateSchoolAdmin(event) {
 					role: role
 				});
 			});
-
+			
+			saveAdminEntitiesToLocalStorage(orgId, loadedEntities);
+			
 			// ========================================================
 			// 4. GHI CACHE THẺ 1
 			// ========================================================
@@ -2587,6 +2717,10 @@ async function handleCreateSchoolAdmin(event) {
 			// Cache hiện tại vẫn hợp lệ vì đã loại đúng phần tử vừa xóa
 			window.isEntitiesCacheLoaded = true;
 
+			if (typeof saveAdminEntitiesToLocalStorage === "function" && window.currentOrgIdGlobal) {
+				saveAdminEntitiesToLocalStorage(window.currentOrgIdGlobal, window.currentLoadedEntities);
+			}
+
 			alert(`Đã xóa thành công bản ghi [${entityId}].`);
 			syncAdminAssignmentsCacheFromEntities();
 			
@@ -2954,6 +3088,10 @@ async function handleCreateSchoolAdmin(event) {
 		syncAdminAssignmentsCacheFromEntities();
 		renderEntityTableRows(currentLoadedEntities);
 
+		if (typeof saveAdminEntitiesToLocalStorage === "function" && window.currentOrgIdGlobal) {
+			saveAdminEntitiesToLocalStorage(window.currentOrgIdGlobal, window.currentLoadedEntities);
+		}
+
 		alert("Cập nhật thông tin thành công!");
 
 	  } catch (error) {
@@ -3014,10 +3152,19 @@ async function handleCreateSchoolAdmin(event) {
 	
 	// Nút làm mới danh sách
 	async function resetAndReloadAdminEntityList() {
-	  document.getElementById("entity-search-input").value = "";
-	  // Truyền true để xóa cache cũ và tải lại dữ liệu mới nhất từ Firebase
-	  await reloadAndRenderAdminEntityList(true);
+	const searchInput = document.getElementById("entity-search-input");
+	if (searchInput) searchInput.value = "";
+
+	const orgId = window.currentOrgIdGlobal;
+	if (orgId) {
+		localStorage.removeItem(`adminEntitiesCache_${orgId}`);
 	}
+	window.isEntitiesCacheLoaded = false;
+
+	// Truyền true để ép tải lại dữ liệu mới nhất từ Firebase và cập nhật LocalStorage
+	await reloadAndRenderAdminEntityList(true);
+}
+
 	
 	// ==========================================
 	// 1.3 KÍCH HOẠT + HỦY KÍCH HOẠT TÀI KHOẢN ĐĂNG NHẬP CHO DANH SÁCH LỌC
@@ -3233,6 +3380,11 @@ async function activateFilteredAccounts() {
 					});
 				}
 				window.currentFilteredEntities = [];
+				
+				if (typeof saveAdminEntitiesToLocalStorage === "function" && window.currentOrgIdGlobal) {
+					saveAdminEntitiesToLocalStorage(window.currentOrgIdGlobal, window.currentLoadedEntities);
+				}
+
 
 				alert(`Đã xóa thành công ${deletedCount} thực thể!`);
 				if (typeof renderEntityTableRows === "function") {
@@ -3309,6 +3461,10 @@ async function activateFilteredAccounts() {
 
 		if (Array.isArray(window.card2CachedMembers)) updateArrayItem(window.card2CachedMembers, normalized);
 		if (Array.isArray(window.card3CachedMembers)) updateArrayItem(window.card3CachedMembers, normalized);
+		if (typeof saveAdminEntitiesToLocalStorage === "function" && window.currentOrgIdGlobal) {
+			saveAdminEntitiesToLocalStorage(window.currentOrgIdGlobal, window.currentLoadedEntities);
+		}
+
 	}
 
 	window.syncOneUserToCaches = syncOneUserToCaches;
@@ -3399,6 +3555,10 @@ async function activateFilteredAccounts() {
 
 		window.card2CachedMembers =
 			window.card2CachedMembers || [];
+
+		if (!forceRefresh && !window.isEntitiesCacheLoaded && typeof ensureAdminEntitiesFromCache === "function") {
+			ensureAdminEntitiesFromCache(window.currentOrgIdGlobal);
+		}
 
 		// =========================================================
 		// A. Nếu Thẻ 1 đã có cache thì dùng cache Thẻ 1
@@ -8764,6 +8924,10 @@ async function initGridCard5() {
 				updatedAt: 0
 			};
 
+			
+			if (typeof ensureAdminEntitiesFromCache === "function" && (!window._sec1DailyUsersCache || !window._sec1DailyUsersCache[orgId])) {
+				ensureAdminEntitiesFromCache(orgId);
+			}
 			// Nếu đã có cache Daily trước đó thì tận dụng ngay,
 			// sau đó listener users sẽ đồng bộ tiếp.
 			const oldUsersCache =
@@ -9073,91 +9237,53 @@ async function initGridCard5() {
 
 			// =====================================================
 			// 10. LISTENER USERS - REALTIME
-			//
-			// Đây là phần thay thế users.get().
-			//
-			// Khi:
-			// - thêm user
-			// - sửa user
-			// - xóa user
-			//
-			// cache sẽ tự cập nhật.
 			// =====================================================
-			const usersRef = db
-				.collection("organizations")
-				.doc(orgId)
-				.collection("users");
+			const hasCachedDailyUsers = usersCache.byId && Object.keys(usersCache.byId).length > 0;
+			if (!hasCachedDailyUsers) {
+				const usersRef = db
+					.collection("organizations")
+					.doc(orgId)
+					.collection("users");
 
-			window.currentDailyUsersUnsubscribe =
-				usersRef.onSnapshot(
-					snapshot => {
-						snapshot.docChanges().forEach(change => {
-							const docId =
-								change.doc.id;
+				window.currentDailyUsersUnsubscribe =
+					usersRef.onSnapshot(
+						snapshot => {
+							snapshot.docChanges().forEach(change => {
+								const docId = change.doc.id;
 
-							if (change.type === "removed") {
-								delete usersCache.byId[docId];
-								return;
+								if (change.type === "removed") {
+									delete usersCache.byId[docId];
+									return;
+								}
+
+								const uData = change.doc.data() || {};
+
+								usersCache.byId[docId] = {
+									id: docId,
+									uid: uData.uid || docId,
+									code: uData.code || uData.memberId || "",
+									fullName: uData.fullName || uData.displayName || uData.name || docId,
+									category: uData.category || uData.className || "",
+									className: uData.className || uData.category || "",
+									email: uData.email || "",
+									role: uData.role || ""
+								};
+							});
+
+							rebuildDailyUserIndexes();
+
+							if (currentAuditSnapshot) {
+								renderDailyFromSnapshot(currentAuditSnapshot);
 							}
-
-							const uData =
-								change.doc.data() || {};
-
-							usersCache.byId[docId] = {
-								id: docId,
-
-								uid:
-									uData.uid ||
-									docId,
-
-								code:
-									uData.code ||
-									uData.memberId ||
-									"",
-
-								fullName:
-									uData.fullName ||
-									uData.displayName ||
-									uData.name ||
-									docId,
-
-								category:
-									uData.category ||
-									uData.className ||
-									"",
-
-								className:
-									uData.className ||
-									uData.category ||
-									"",
-
-								email:
-									uData.email ||
-									"",
-
-								role:
-									uData.role ||
-									""
-							};
-						});
-
-						rebuildDailyUserIndexes();
-
-						// Nếu audit snapshot đã có thì chỉ render lại
-						// từ snapshot RAM, không đọc Firestore lần nữa.
-						if (currentAuditSnapshot) {
-							renderDailyFromSnapshot(
-								currentAuditSnapshot
-							);
+						},
+						error => {
+							console.error("Lỗi realtime users Daily:", error);
 						}
-					},
-					error => {
-						console.error(
-							"Lỗi realtime users Section 1:",
-							error
-						);
-					}
-				);
+					);
+			} else {
+				console.log("⚡ [Daily] Đang dùng danh sách nhân sự từ LocalStorage, bỏ qua users.onSnapshot.");
+			}
+
 
 			// =====================================================
 			// 11. ĐƯỜNG DẪN AUDIT LOGS
@@ -9561,6 +9687,13 @@ async function initGridCard5() {
 				!usersCache.byCode ||
 				!usersCache.byUid;
 
+
+			if (!forceRefresh && cacheInvalid && typeof ensureAdminEntitiesFromCache === "function") {
+				const cachedEntities = ensureAdminEntitiesFromCache(orgId);
+				if (Array.isArray(cachedEntities) && cachedEntities.length > 0) {
+					usersCache = window._sec2UsersCache[orgId];
+				}
+			}
 
 			if (
 				forceRefresh ||
@@ -11323,65 +11456,72 @@ async function loadGridSection3Monthly(forceRefresh = false) {
         // =====================================================
 
         const usersMap = {};
-        const usersByUid = {};
+		const usersByUid = {};
 
-        const usersSnapshot =
-            await db
-                .collection("organizations")
-                .doc(orgId)
-                .collection("users")
-                .get();
+		let monthlyUserList = null;
+		if (!forceRefresh && typeof ensureAdminEntitiesFromCache === "function") {
+			const cachedEntities = ensureAdminEntitiesFromCache(orgId);
+			if (Array.isArray(cachedEntities) && cachedEntities.length > 0) {
+				monthlyUserList = cachedEntities;
+			}
+		}
 
-        usersSnapshot.forEach(userDoc => {
+		if (monthlyUserList) {
+			monthlyUserList.forEach(userData => {
+				const role = String(userData.role || "").trim().toUpperCase();
+				if (role !== targetType) return;
 
-            const userData =
-                userDoc.data() || {};
+				const uid = String(userData.uid || userData.docId || userData.id || "").trim();
+				const code = String(userData.code || "").trim();
+				const entityId = code || uid;
+				if (!entityId) return;
 
-            const role =
-                String(
-                    userData.role || ""
-                )
-                    .trim()
-                    .toUpperCase();
+				usersMap[entityId] = {
+					id: entityId,
+					code: code || uid,
+					uid: uid,
+					fullName: userData.fullName || entityId,
+					category: userData.category || userData.className || "Chưa phân loại",
+					role: role
+				};
 
-            if (role !== targetType) {
-                return;
-            }
+				if (uid) {
+					usersByUid[uid] = entityId;
+				}
+			});
+			console.log("⚡ [Monthly] Đã dùng danh sách nhân sự từ LocalStorage:", Object.keys(usersMap).length);
+		} else {
+			const usersSnapshot =
+				await db
+					.collection("organizations")
+					.doc(orgId)
+					.collection("users")
+					.get();
 
-            const uid =
-                String(
-                    userData.uid ||
-                    userDoc.id ||
-                    ""
-                ).trim();
+			usersSnapshot.forEach(userDoc => {
+				const userData = userDoc.data() || {};
+				const role = String(userData.role || "").trim().toUpperCase();
+				if (role !== targetType) return;
 
-            const code =
-                String(
-                    userData.code ||
-                    ""
-                ).trim();
+				const uid = String(userData.uid || userDoc.id || "").trim();
+				const code = String(userData.code || "").trim();
+				const entityId = code || uid;
+				if (!entityId) return;
 
-            // Record mới dùng code làm entityId.
-            // Nếu dữ liệu cũ chưa có code thì tạm dùng UID.
-            const entityId = code || uid;
+				usersMap[entityId] = {
+					id: entityId,
+					code: code || uid,
+					uid: uid,
+					fullName: userData.fullName || entityId,
+					category: userData.category || userData.className || "Chưa phân loại",
+					role: role
+				};
 
-            if (!entityId) {
-                return;
-            }
-
-            usersMap[entityId] = {
-                id: entityId,
-                code: code || uid,
-                uid: uid,
-                fullName: userData.fullName || entityId,
-                category: userData.category || userData.className || "Chưa phân loại",
-                role: role
-            };
-
-            if (uid) {
-                usersByUid[uid] = entityId;
-            }
-        });
+				if (uid) {
+					usersByUid[uid] = entityId;
+				}
+			});
+		}
 
 
         // =====================================================
