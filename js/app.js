@@ -128,7 +128,6 @@ document.addEventListener("DOMContentLoaded", () => {
   // Theo dõi trạng thái đăng nhập Firebase Auth
   firebase.auth().onAuthStateChanged(async (user) => {
 
-console.log("Bắt đầu phân quyền cho user:");
 		
     if (user) {
       // Người dùng đã đăng nhập, tiến hành nhận diện vai trò
@@ -231,10 +230,6 @@ async function handleLogin(e) {
 
 	// Hàm phân quyền và nạp giao diện tương ứng theo yêu cầu Multi-Tenant
 	async function resolveUserRoleAndDashboard(user) {
-		console.log("🔍 [DEBUG LOGIN] Bắt đầu phân quyền cho user:", {
-			uid: user.uid,
-			email: user.email
-		});
 
 		const db = firebase.firestore();
 		const email = user.email ? user.email.toLowerCase().trim() : "";
@@ -245,12 +240,9 @@ async function handleLogin(e) {
 
 		try {
 			// Bước 1: Kiểm tra System Owner
-			console.log("🔍 [DEBUG LOGIN] Đang kiểm tra collection gốc /users/{uid}...");
 			const ownerDoc = await db.collection("users").doc(user.uid).get();
-			console.log("🔍 [DEBUG LOGIN] Kết quả /users/{uid} exists:", ownerDoc.exists);
 			
 			if (ownerDoc.exists && ownerDoc.data().role === "OWNER") {
-				console.log("👑 [DEBUG LOGIN] Phát hiện System Owner!");
 				window.currentOrgIdGlobal = null;
 				window.currentUserRoleGlobal = "OWNER";
 				window.currentAcademicYearsGlobal = [];
@@ -261,13 +253,10 @@ async function handleLogin(e) {
 			}
 
 			// Bước 2: Đọc phân quyền từ collection gốc "emails"
-			console.log("🔍 [DEBUG LOGIN] Đang đọc collection gốc /emails với docId:", email);
 			const emailDoc = await db.collection("emails").doc(email).get();
-			console.log("🔍 [DEBUG LOGIN] Kết quả /emails/{email} exists:", emailDoc.exists);
 
 			if (emailDoc.exists) {
 				const userData = emailDoc.data();
-				console.log("✅ [DEBUG LOGIN] Dữ liệu đọc được từ bảng emails:", userData);
 				
 				const orgId = userData.orgId;
 				const role = userData.role || "EMPLOYEE"; // "ADMIN" hoặc "EMPLOYEE" / "TEACHER"
@@ -286,7 +275,6 @@ async function handleLogin(e) {
 
 				// Tải sẵn bản đồ `cachedUsersMap` cho toàn tổ chức
 				try {
-					console.log("🔍 [DEBUG LOGIN] Đang tải danh sách users của tổ chức (orgId):", orgId);
 					const usersSnap = await db.collection("organizations").doc(orgId).collection("users").get();
 					console.log("✅ [DEBUG LOGIN] Tải thành công users, tổng số lượng:", usersSnap.size);
 					
@@ -313,7 +301,7 @@ async function handleLogin(e) {
 
 					if (activeYearId) {
 						try {
-							console.log("🔍 [DEBUG LOGIN] Đang tải phân công cho giáo viên với email/uid năm học:", activeYearId);
+							
 							// Thử truy vấn assignments bằng email (vì hệ thống thường dùng email làm docId cho assignments)
 							const assignDoc = await db.collection("organizations")
 								.doc(orgId)
@@ -323,7 +311,7 @@ async function handleLogin(e) {
 								.doc(email) // Sử dụng email chuẩn hóa
 								.get();
 
-							console.log("🔍 [DEBUG LOGIN] Kết quả document assignments exists:", assignDoc.exists);
+						
 							if (assignDoc.exists) {
 								const assignData = assignDoc.data();
 								
@@ -343,11 +331,11 @@ async function handleLogin(e) {
 				}
 
 				// Gọi hàm dựng giao diện Member
-				console.log("🚀 [DEBUG LOGIN] Đang gọi setupMemberUI...");
+				
 				setupMemberUI(userData, orgId, user);
 
 			} else {
-				console.warn("❌ [DEBUG LOGIN] Không tìm thấy email này trong collection 'emails':", email);
+				
 				document.getElementById("login-error").textContent = "Tài khoản chưa được cấu hình phân quyền trong hệ thống!";
 				await firebase.auth().signOut();
 			}
@@ -785,10 +773,9 @@ async function handleCreateSchoolAdmin(event) {
 
 		select.value = currentAcademicYear;
 		localStorage.setItem("currentAcademicYear", currentAcademicYear);
-		console.log("[DEBUG] THÀNH CÔNG: Đã gán năm học vào giao diện:", currentAcademicYear);
 
 	  } catch (error) {
-		console.error("[DEBUG] LỖI EXCEPTION TRONG initAcademicYears:", error);
+		
 		if (select) {
 		  select.innerHTML = '<option value="">Lỗi tải năm học</option>';
 		}
@@ -2378,12 +2365,22 @@ async function handleCreateSchoolAdmin(event) {
 	// Cho phép gọi từ HTML hoặc script type="module".
 	window.reloadAndRenderAdminEntityList = reloadAndRenderAdminEntityList;
 
+	// ============================================================
+	// HÀM LẤY DANH SÁCH THỰC THỂ ĐANG HIỂN THỊ TRÊN BẢNG (entity-table-body)
+	// ============================================================
+	function getCurrentlyDisplayedEntities() {
+		if (Array.isArray(window.currentFilteredEntities) && window.currentFilteredEntities.length > 0) {
+			return window.currentFilteredEntities;
+		}
+		return Array.isArray(window.currentLoadedEntities) ? window.currentLoadedEntities : [];
+	}
 
 	
 	// ==========================================
 	// SỬA THÔNG TIN
 	// ==========================================
 	function renderEntityTableRows(entities) {
+	  window.currentFilteredEntities = Array.isArray(entities) ? [...entities] : [];
 	  const tbody = document.getElementById("entity-table-body");
 	  if (!tbody) return;
 
@@ -2966,111 +2963,54 @@ async function handleCreateSchoolAdmin(event) {
 	}
 	// Tìm kiếm lọc cục bộ trên danh sách đang hiển thị
 	function filterEntityListLocal() {
-
-		const searchInput =
-			document.getElementById("entity-search-input");
-
-		const keyword =
-			searchInput
-				? searchInput.value.toLowerCase().trim()
-				: "";
-
-		// Lấy danh sách từ RAM thông qua biến toàn cục trên window
-		// GIỮ NGUYÊN đối tượng của bảng Admin
-		const sourceList =
-			window.currentLoadedEntities || [];
-
-
-		// ============================================================
-		// NẾU KHÔNG NHẬP TỪ KHÓA
-		// ============================================================
+		const searchInput = document.getElementById("entity-search-input");
+		const keyword = searchInput ? searchInput.value.toLowerCase().trim() : "";
+		const sourceList = window.currentLoadedEntities || [];
 
 		if (!keyword) {
-
 			if (typeof renderEntityTableRows === 'function') {
 				renderEntityTableRows(sourceList);
 			}
-
 			return;
 		}
 
+		const searchParts = keyword.split(",").map(part => part.trim()).filter(Boolean);
 
-		// ============================================================
-		// TÁCH CÁC ĐIỀU KIỆN BẰNG DẤU PHẨY
-		//
-		// Ví dụ:
-		// Nguyễn Văn A
-		//
-		// hoặc:
-		// Nguyễn Văn A, 12A1
-		//
-		// Mỗi phần sau dấu phẩy là một điều kiện AND.
-		// ============================================================
+		const filtered = sourceList.filter(item => {
+			const id = String(item.code || item.id || "").toLowerCase();
+			const name = String(item.fullName || item.displayName || item.name || "").toLowerCase();
+			const category = String(item.category || item.className || item.classOrGroup || "").toLowerCase();
+			const email = String(item.email || "").toLowerCase();
 
-		const searchParts =
-			keyword
-				.split(",")
-				.map(part => part.trim())
-				.filter(Boolean);
+			// 1. Phải thỏa mãn tất cả từ khóa (Điều kiện AND)
+			const matchAll = searchParts.every(part => 
+				id.includes(part) || name.includes(part) || category.includes(part) || email.includes(part)
+			);
 
+			if (!matchAll) return false;
 
-		// ============================================================
-		// THỰC HIỆN LỌC
-		//
-		// Trong mỗi điều kiện:
-		// ID OR Họ tên OR Tổ/Lớp OR Email
-		//
-		// Giữa các điều kiện:
-		// AND
-		// ============================================================
+			// 2. Ưu tiên ghép cặp Tên & Category khi nhập 2 từ khóa
+			if (searchParts.length === 2) {
+				const [p1, p2] = searchParts;
+				const isNameCatMatch = (name.includes(p1) && category.includes(p2)) || (name.includes(p2) && category.includes(p1));
+				item._priorityMatch = isNameCatMatch ? 2 : 1;
+			} else {
+				item._priorityMatch = 1;
+			}
 
-		const filtered =
-			sourceList.filter(item => {
+			return true;
+		});
 
-				const id =
-					item.id
-						? String(item.id).toLowerCase()
-						: "";
-
-				const name =
-					item.fullName
-						? String(item.fullName).toLowerCase()
-						: "";
-
-				const category =
-					item.category
-						? String(item.category).toLowerCase()
-						: "";
-
-				const email =
-					item.email
-						? String(item.email).toLowerCase()
-						: "";
-
-
-				return searchParts.every(part => {
-
-					return (
-						id.includes(part) ||
-						name.includes(part) ||
-						category.includes(part) ||
-						email.includes(part)
-					);
-
-				});
-
-			});
-
-
-		// ============================================================
-		// RENDER KẾT QUẢ
-		// GIỮ NGUYÊN bảng Admin
-		// ============================================================
+		// Sắp xếp đưa các bản ghi khớp ưu tiên Tên + Category lên đầu
+		if (searchParts.length >= 2) {
+			filtered.sort((a, b) => (b._priorityMatch || 0) - (a._priorityMatch || 0));
+		}
 
 		if (typeof renderEntityTableRows === 'function') {
 			renderEntityTableRows(filtered);
 		}
 	}
+
 	
 	// Nút làm mới danh sách
 	async function resetAndReloadAdminEntityList() {
@@ -3080,571 +3020,298 @@ async function handleCreateSchoolAdmin(event) {
 	}
 	
 	// ==========================================
-	// 1.3 KÍCH HOẠT TÀI KHOẢN ĐĂNG NHẬP CHO DANH SÁCH LỌC
+	// 1.3 KÍCH HOẠT + HỦY KÍCH HOẠT TÀI KHOẢN ĐĂNG NHẬP CHO DANH SÁCH LỌC
 	// ==========================================
-	async function activateFilteredAccounts() {
-		const orgId = window.currentOrgIdGlobal;
+	
+		// ============================================================
+		// 1.3.1 FORM THEO DÕI TIẾN TRÌNH DÙNG CHUNG (PROGRESS MODAL)
+		// ============================================================
 
-		if (!orgId) {
-			alert("Không tìm thấy thông tin tổ chức! Vui lòng tải lại trang.");
-			return;
+		function showBatchProcessProgress(title, total) {
+			let modal = document.getElementById("batch-process-progress-modal");
+			if (!modal) {
+				modal = document.createElement("div");
+				modal.id = "batch-process-progress-modal";
+				modal.style.cssText = "position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); display:flex; align-items:center; justify-content:center; z-index:9999;";
+				modal.innerHTML = `
+					<div style="background:#fff; padding:25px; border-radius:8px; width:420px; box-shadow:0 4px 15px rgba(0,0,0,0.3); text-align:center;">
+						<h4 id="batch-progress-title" style="margin-top:0; color:#333; font-size:1.1em;"></h4>
+						<div style="background:#e9ecef; border-radius:10px; height:20px; width:100%; overflow:hidden; margin:15px 0;">
+							<div id="batch-progress-bar" style="background:#0d6efd; height:100%; width:0%; transition:width 0.2s;"></div>
+						</div>
+						<div id="batch-progress-status" style="font-weight:bold; color:#0d6efd; margin-bottom:5px;">Đang khởi tạo...</div>
+						<div id="batch-progress-detail" style="font-size:0.85em; color:#6c757d; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
+					</div>
+				`;
+				document.body.appendChild(modal);
+			}
+			document.getElementById("batch-progress-title").textContent = title;
+			document.getElementById("batch-progress-bar").style.width = "0%";
+			document.getElementById("batch-progress-status").textContent = `Đã xử lý: 0 / ${total} (0%)`;
+			document.getElementById("batch-progress-detail").textContent = "Đang chuẩn bị...";
+			modal.style.display = "flex";
 		}
 
-		// ============================================================
-		// 1. LẤY DANH SÁCH TỪ CACHE THẺ 1
-		// ============================================================
-		let sourceList = Array.isArray(window.currentLoadedEntities)
-			? window.currentLoadedEntities
-			: [];
-
-		// Dự phòng: nếu cache chưa có thì đọc từ bảng HTML hiện tại.
-		if (sourceList.length === 0) {
-			const tbody = document.getElementById("entity-table-body");
-
-			if (tbody) {
-				const fallbackList = [];
-
-				tbody.querySelectorAll("tr").forEach(tr => {
-					if (tr.querySelector("td[colspan]")) return;
-
-					const cols = tr.querySelectorAll("td");
-
-					if (cols.length >= 4) {
-						fallbackList.push({
-							id: cols[0].textContent.trim(),
-							code: cols[0].textContent.trim(),
-							fullName: cols[1].textContent.trim(),
-							category: cols[2].textContent.trim(),
-							email:
-								cols[3].textContent.trim().toLowerCase() === "chưa có"
-									? ""
-									: cols[3].textContent.trim(),
-							role: "STUDENT"
-						});
-					}
-				});
-
-				sourceList = fallbackList;
-			}
+		function updateBatchProcessProgress(current, total, detailText = "") {
+			const percent = Math.round((current / total) * 100);
+			const bar = document.getElementById("batch-progress-bar");
+			const status = document.getElementById("batch-progress-status");
+			const detail = document.getElementById("batch-progress-detail");
+			if (bar) bar.style.width = `${percent}%`;
+			if (status) status.textContent = `Đã xử lý: ${current} / ${total} (${percent}%)`;
+			if (detail) detail.textContent = detailText;
 		}
 
-		if (sourceList.length === 0) {
-			alert("Không có dữ liệu thực thể nào để kích hoạt!");
-			return;
+		function hideBatchProcessProgress() {
+			const modal = document.getElementById("batch-process-progress-modal");
+			if (modal) modal.style.display = "none";
 		}
 
-		// ============================================================
-		// 2. LỌC THEO Ô TÌM KIẾM CỦA THẺ 1
-		// ============================================================
-		const searchInput = document.getElementById("entity-search-input");
-		const keyword = searchInput
-			? String(searchInput.value || "").toLowerCase().trim()
-			: "";
-
-		let targetList = sourceList;
-
-		if (keyword) {
-			targetList = sourceList.filter(item => {
-				const idMatch = String(item.id || "").toLowerCase().includes(keyword);
-				const codeMatch = String(item.code || "").toLowerCase().includes(keyword);
-				const nameMatch = String(item.fullName || "").toLowerCase().includes(keyword);
-				const catMatch = String(item.category || "").toLowerCase().includes(keyword);
-				const emailMatch = String(item.email || "").toLowerCase().includes(keyword);
-
-				return idMatch || codeMatch || nameMatch || catMatch || emailMatch;
-			});
-		}
-
-		if (targetList.length === 0) {
-			alert(
-				`Không tìm thấy đối tượng nào khớp với từ khóa "${keyword}" trên bảng hiển thị!`
-			);
-			return;
-		}
 
 		// ============================================================
-		// 3. CHỈ XỬ LÝ NHỮNG BẢN GHI CÓ EMAIL HỢP LỆ
+		// 1.3.2 KÍCH HOẠT HÀNG LOẠT
 		// ============================================================
-		const validAccounts = targetList.filter(item => {
-			const email = String(item.email || "").trim();
-			return email.includes("@");
-		});
+async function activateFilteredAccounts() {
+    const orgId = window.currentOrgIdGlobal;
+    if (!orgId) {
+        alert("Không tìm thấy thông tin tổ chức!");
+        return;
+    }
+
+    const targetList = getCurrentlyDisplayedEntities();
+    if (targetList.length === 0) {
+        alert("Không có thực thể nào đang hiển thị trên bảng để kích hoạt!");
+        return;
+    }
+
+    const validAccounts = targetList.filter(item => item.email && String(item.email).trim().includes("@"));
+    if (validAccounts.length === 0) {
+        alert(`Có ${targetList.length} bản ghi đang hiển thị nhưng không có email hợp lệ!`);
+        return;
+    }
+
+    if (!confirm(`Xác nhận KÍCH HOẠT tài khoản cho ${validAccounts.length} bản ghi đang hiển thị trên bảng? (Mật khẩu: 123456)`)) {
+        return;
+    }
+
+    showBatchProcessProgress("Đang kích hoạt tài khoản...");
+    let successCount = 0;
+    let secondaryApp = null;
+    const db = firebase.firestore();
+
+    try {
+        const firebaseConfig = firebase.app().options;
+        try {
+            secondaryApp = firebase.app("SecondaryAppForBatchActivation");
+        } catch (e) {
+            secondaryApp = firebase.initializeApp(firebaseConfig, "SecondaryAppForBatchActivation");
+        }
+        const secondaryAuth = secondaryApp.auth();
+
+        for (let i = 0; i < validAccounts.length; i++) {
+            const acc = validAccounts[i];
+            const email = String(acc.email).toLowerCase().replace(/\s+/g, "").trim();
+            const userDocId = String(acc.docId || acc.userDocId || acc.id || acc.code || "").trim();
+
+            updateBatchProcessProgress(i + 1, validAccounts.length, `Kích hoạt: ${acc.fullName || email}`);
+
+            if (!userDocId || !email.includes("@")) continue;
+
+            let activatedOk = false;
+            try {
+                const cred = await secondaryAuth.createUserWithEmailAndPassword(email, "123456");
+                await db.collection("organizations").doc(orgId).collection("users").doc(userDocId).set({
+                    authUid: cred.user.uid,
+                    activated: true,
+                    email: email,
+                    updatedAt: getVietnamTimestamp()
+                }, { merge: true });
+                activatedOk = true;
+            } catch (err) {
+                if (err.code === "auth/email-already-in-use") {
+                    await db.collection("organizations").doc(orgId).collection("users").doc(userDocId).set({
+                        activated: true,
+                        email: email,
+                        updatedAt: getVietnamTimestamp()
+                    }, { merge: true });
+                    activatedOk = true;
+                }
+            }
+
+            if (activatedOk) {
+                try {
+                    await db.collection("emails").doc(email).set({
+                        orgId: orgId,
+                        role: acc.role || "STUDENT",
+                        fullName: acc.fullName || "",
+                        activated: true,
+                        updatedAt: getVietnamTimestamp(),
+                        uid: acc.uid || acc.id || userDocId
+                    }, { merge: true });
+                } catch (e) {}
+
+                syncOneUserToCaches({ ...acc, docId: userDocId, email: email, activated: true });
+                successCount++;
+            }
+        }
+
+        alert(`Đã kích hoạt thành công ${successCount}/${validAccounts.length} tài khoản!`);
+        if (typeof renderEntityTableRows === "function") {
+            renderEntityTableRows(getCurrentlyDisplayedEntities());
+        }
+    } catch (err) {
+        alert("Lỗi khi kích hoạt: " + err.message);
+    } finally {
+        hideBatchProcessProgress();
+        if (secondaryApp) {
+            try { await secondaryApp.delete(); } catch (e) {}
+        }
+    }
+}
 
-		if (validAccounts.length === 0) {
-			alert(
-				`Có ${targetList.length} bản ghi đang hiển thị nhưng không có bản ghi nào chứa email hợp lệ để tạo tài khoản đăng nhập!`
-			);
-			return;
-		}
-
-		const confirmMsg = keyword
-			? `Bạn có chắc chắn muốn kích hoạt tài khoản cho ${validAccounts.length} bản ghi đang hiển thị (theo từ khóa "${keyword}")? (Mật khẩu mặc định: 123456)`
-			: `Bạn có chắc chắn muốn kích hoạt tài khoản cho toàn bộ ${validAccounts.length} bản ghi đang hiển thị trên bảng? (Mật khẩu mặc định: 123456)`;
-
-		if (!confirm(confirmMsg)) {
-			return;
-		}
-
-		const user = firebase.auth().currentUser;
-		const db = firebase.firestore();
-
-		// ============================================================
-		// 4. LẤY ACADEMIC YEARS CỦA ADMIN
-		// ============================================================
-		let adminAcademicYears = [];
-
-		try {
-			if (user && user.email) {
-				const adminEmailDoc = await db
-					.collection("emails")
-					.doc(user.email.toLowerCase().trim())
-					.get();
-
-				if (
-					adminEmailDoc.exists &&
-					Array.isArray(adminEmailDoc.data().academicYears)
-				) {
-					adminAcademicYears = adminEmailDoc.data().academicYears;
-				}
-			}
-		} catch (e) {
-			console.warn("Không lấy được academicYears của admin:", e);
-		}
-
-		// ============================================================
-		// 5. CÁC HÀM ĐỒNG BỘ CACHE
-		// ============================================================
-		function normalizeMember(item) {
-			if (!item) return null;
-
-			const docId = String(
-				item.docId ||
-				item.userDocId ||
-				item.id ||
-				item.uid ||
-				item.code ||
-				""
-			).trim();
-
-			const code = String(
-				item.code ||
-				item.memberId ||
-				item.id ||
-				""
-			).trim();
-
-			const uid = String(
-				item.uid ||
-				item.authUid ||
-				""
-			).trim();
-
-			if (!docId && !code) return null;
-
-			return {
-				...item,
-				id: docId || code,
-				docId: docId || code,
-				code: code,
-				uid: uid,
-				fullName: item.fullName || item.displayName || item.name || "",
-				category: item.category || "",
-				email: item.email || "",
-				role: item.role || "",
-				activated: item.activated === true,
-				authUid: item.authUid || ""
-			};
-		}
-
-		function updateArrayItem(array, updatedItem) {
-			if (!Array.isArray(array) || !updatedItem) return array;
-
-			const normalized = normalizeMember(updatedItem);
-			if (!normalized) return array;
-
-			const index = array.findIndex(item => {
-				const itemDocId = String(
-					item.docId ||
-					item.userDocId ||
-					item.id ||
-					""
-				).trim();
-
-				const itemCode = String(item.code || "").trim();
-
-				return (
-					(normalized.docId && itemDocId === normalized.docId) ||
-					(normalized.code && itemCode === normalized.code)
-				);
-			});
-
-			if (index >= 0) {
-				array[index] = {
-					...array[index],
-					...normalized
-				};
-			} else {
-				array.push(normalized);
-			}
-
-			return array;
-		}
-
-		function syncOneUserToCaches(updatedUser) {
-			const normalized = normalizeMember(updatedUser);
-			if (!normalized) return;
-
-			// --------------------------------------------------------
-			// CACHE THẺ 1
-			// --------------------------------------------------------
-			if (Array.isArray(window.currentLoadedEntities)) {
-				updateArrayItem(window.currentLoadedEntities, normalized);
-			}
-
-			// --------------------------------------------------------
-			// CACHE USERS CHUNG
-			// --------------------------------------------------------
-			if (window.cachedUsersMap && typeof window.cachedUsersMap === "object") {
-				const possibleKeys = [
-					normalized.docId,
-					normalized.id,
-					normalized.code,
-					normalized.uid
-				].filter(Boolean);
-
-				let existingKey = possibleKeys.find(key =>
-					Object.prototype.hasOwnProperty.call(
-						window.cachedUsersMap,
-						key
-					)
-				);
-
-				if (!existingKey) {
-					existingKey = normalized.docId || normalized.code;
-				}
-
-				if (existingKey) {
-					window.cachedUsersMap[existingKey] = {
-						...(window.cachedUsersMap[existingKey] || {}),
-						...normalized
-					};
-				}
-			}
-
-			// --------------------------------------------------------
-			// CACHE THẺ 2
-			// --------------------------------------------------------
-			if (Array.isArray(window.card2CachedMembers)) {
-				updateArrayItem(window.card2CachedMembers, normalized);
-			}
-
-			// --------------------------------------------------------
-			// CACHE THẺ 3
-			// --------------------------------------------------------
-			if (Array.isArray(window.card3CachedMembers)) {
-				updateArrayItem(window.card3CachedMembers, normalized);
-			}
-
-			// --------------------------------------------------------
-			// CACHE SECTION 2 WEEKLY
-			// --------------------------------------------------------
-			const sec2Cache =
-				window._sec2UsersCache &&
-				window._sec2UsersCache[orgId];
-
-			if (sec2Cache) {
-				sec2Cache.byId = sec2Cache.byId || {};
-				sec2Cache.byUid = sec2Cache.byUid || {};
-				sec2Cache.byCode = sec2Cache.byCode || {};
-
-				if (normalized.docId) {
-					sec2Cache.byId[normalized.docId] = normalized;
-				}
-
-				if (normalized.uid) {
-					sec2Cache.byUid[normalized.uid] = normalized;
-				}
-
-				if (normalized.code) {
-					sec2Cache.byCode[normalized.code] = normalized;
-				}
-			}
-
-			// --------------------------------------------------------
-			// CACHE SECTION 1 DAILY
-			// --------------------------------------------------------
-			const sec1Cache =
-				window._sec1DailyUsersCache &&
-				window._sec1DailyUsersCache[orgId];
-
-			if (sec1Cache) {
-				sec1Cache.byId = sec1Cache.byId || {};
-				sec1Cache.byUid = sec1Cache.byUid || {};
-				sec1Cache.byCode = sec1Cache.byCode || {};
-
-				if (normalized.docId) {
-					sec1Cache.byId[normalized.docId] = normalized;
-				}
-
-				if (normalized.uid) {
-					sec1Cache.byUid[normalized.uid] = normalized;
-				}
-
-				if (normalized.code) {
-					sec1Cache.byCode[normalized.code] = normalized;
-				}
-			}
-		}
-
-		// ============================================================
-		// 6. KÍCH HOẠT FIREBASE AUTH + CẬP NHẬT FIRESTORE
-		// ============================================================
-		let successCount = 0;
-		let secondaryApp = null;
-
-		try {
-			const firebaseConfig = firebase.app().options;
-
-			// Tránh lỗi nếu app phụ đã tồn tại từ lần chạy trước.
-			try {
-				secondaryApp = firebase.app("SecondaryAppForBatchActivation");
-			} catch (e) {
-				secondaryApp = firebase.initializeApp(
-					firebaseConfig,
-					"SecondaryAppForBatchActivation"
-				);
-			}
-
-			const secondaryAuth = secondaryApp.auth();
-
-			for (const acc of validAccounts) {
-				const rawEmail = acc.email ? String(acc.email) : "";
-				const standardizedEmail = rawEmail
-					.toLowerCase()
-					.replace(/\s+/g, "")
-					.trim();
-
-				if (
-					!standardizedEmail ||
-					!standardizedEmail.includes("@") ||
-					!standardizedEmail.includes(".")
-				) {
-					console.warn(
-						`Bỏ qua dòng có email không hợp lệ: "${acc.email}"`
-					);
-					continue;
-				}
-
-				// acc.id trong bảng Thẻ 1 là document ID của users.
-				const userDocId = String(
-					acc.docId ||
-					acc.userDocId ||
-					acc.id ||
-					acc.uid ||
-					acc.code ||
-					""
-				).trim();
-
-				if (!userDocId) {
-					console.warn(
-						`Không xác định được document ID của user: ${acc.fullName || standardizedEmail}`
-					);
-					continue;
-				}
-
-				const userRole = acc.role || "STUDENT";
-
-				let activationSucceeded = false;
-
-				try {
-					// ------------------------------------------------
-					// Tạo Firebase Auth account
-					// ------------------------------------------------
-					const userCred =
-						await secondaryAuth.createUserWithEmailAndPassword(
-							standardizedEmail,
-							"123456"
-						);
-
-					const newUid = userCred.user.uid;
-
-					// ------------------------------------------------
-					// Cập nhật users/{docId}
-					// ------------------------------------------------
-					await db
-						.collection("organizations")
-						.doc(orgId)
-						.collection("users")
-						.doc(userDocId)
-						.set(
-							{
-								authUid: newUid,
-								activated: true,
-								email: standardizedEmail,
-								updatedAt: getVietnamTimestamp(),
-
-								// Giữ uid nghiệp vụ cũ theo logic hiện tại.
-								uid: acc.uid || acc.id || userDocId
-							},
-							{ merge: true }
-						);
-
-					activationSucceeded = true;
-
-				} catch (err) {
-					// ------------------------------------------------
-					// Email đã tồn tại trong Firebase Auth
-					// ------------------------------------------------
-					if (err.code === "auth/email-already-in-use") {
-						await db
-							.collection("organizations")
-							.doc(orgId)
-							.collection("users")
-							.doc(userDocId)
-							.set(
-								{
-									activated: true,
-									email: standardizedEmail,
-									updatedAt: getVietnamTimestamp()
-								},
-								{ merge: true }
-							);
-
-						activationSucceeded = true;
-					} else {
-						console.error(
-							`Không thể kích hoạt email [${standardizedEmail}]:`,
-							err.message
-						);
-					}
-				}
-
-				if (!activationSucceeded) {
-					continue;
-				}
-
-				// ----------------------------------------------------
-				// Cập nhật collection emails
-				// ----------------------------------------------------
-				try {
-					await db
-						.collection("emails")
-						.doc(standardizedEmail)
-						.set(
-							{
-								orgId: orgId,
-								role: userRole,
-								fullName: acc.fullName || "",
-								activated: true,
-								academicYears: adminAcademicYears,
-								updatedAt: getVietnamTimestamp(),
-								uid: acc.uid || acc.id || userDocId
-							},
-							{ merge: true }
-						);
-				} catch (emailErr) {
-					console.warn(
-						`Đã kích hoạt user nhưng không cập nhật được emails/${standardizedEmail}:`,
-						emailErr
-					);
-				}
-
-				// ----------------------------------------------------
-				// CẬP NHẬT CACHE RAM NGAY LẬP TỨC
-				// ----------------------------------------------------
-				syncOneUserToCaches({
-					...acc,
-					id: userDocId,
-					docId: userDocId,
-					code: acc.code || "",
-					uid: acc.uid || acc.id || userDocId,
-					authUid: acc.authUid || "",
-					email: standardizedEmail,
-					activated: true,
-					role: userRole,
-					fullName: acc.fullName || "",
-					category: acc.category || ""
-				});
-
-				successCount++;
-			}
-
-			alert(`Đã kích hoạt thành công ${successCount} tài khoản!`);
-
-			// ========================================================
-			// 7. RENDER LẠI TỪ CACHE RAM — KHÔNG ĐỌC LẠI FIRESTORE
-			// ========================================================
-
-			// Thẻ 1
-			if (typeof renderEntityTableRows === "function") {
-				renderEntityTableRows(
-					Array.isArray(window.currentLoadedEntities)
-						? window.currentLoadedEntities
-						: []
-				);
-			}
-
-			// Thẻ 2
-			if (
-				typeof populateCard2Categories === "function" &&
-				Array.isArray(window.card2CachedMembers)
-			) {
-				populateCard2Categories(window.card2CachedMembers);
-			}
-
-			if (
-				typeof renderCard2MemberList === "function" &&
-				Array.isArray(window.card2CachedMembers)
-			) {
-				renderCard2MemberList(window.card2CachedMembers);
-			}
-
-			// Ma trận phân công
-			if (typeof renderDefaultMatricesBoxes === "function") {
-				renderDefaultMatricesBoxes();
-			}
-
-			// Thẻ 3 nếu đang có danh sách cache
-			if (
-				typeof renderCard3MembersList === "function" &&
-				Array.isArray(window.card3CachedMembers)
-			) {
-				renderCard3MembersList(window.card3CachedMembers);
-			}
-
-			// Nếu hệ thống đã có hàm đồng bộ chuyên dụng thì gọi thêm
-			// để bảo đảm toàn bộ UI assignment dùng chung cache.
-			if (
-				typeof syncAdminAssignmentsCacheFromEntities === "function"
-			) {
-				try {
-					syncAdminAssignmentsCacheFromEntities();
-				} catch (syncErr) {
-					console.warn(
-						"Không thể đồng bộ cache Assignment sau khi kích hoạt:",
-						syncErr
-					);
-				}
-			}
-
-		} catch (error) {
-			console.error("Lỗi kích hoạt hàng loạt:", error);
-			alert("Lỗi khi thực hiện kích hoạt: " + error.message);
-
-		} finally {
-			if (secondaryApp) {
-				try {
-					await secondaryApp.delete();
-				} catch (e) {
-					console.warn("Không thể đóng SecondaryApp:", e);
-				}
-			}
-		}
-	}
 
 	// Nếu app đang chạy bằng <script type="module">
 	// thì vẫn cho phép HTML onclick gọi được hàm.
 	window.activateFilteredAccounts = activateFilteredAccounts;
+
+
+		// ============================================================
+		// 1.3.3. HÀM HỦY KÍCH HOẠT + XÓA TÀI KHOẢN DANH SÁCH LỌC
+		// ============================================================
+		async function deactivateAndDeleteFilteredAccounts() {
+			const orgId = window.currentOrgIdGlobal;
+			if (!orgId) {
+				alert("Không tìm thấy thông tin tổ chức!");
+				return;
+			}
+
+			const targetList = getCurrentlyDisplayedEntities();
+			if (targetList.length === 0) {
+				alert("Không có thực thể nào đang hiển thị trên bảng để xóa/hủy kích hoạt!");
+				return;
+			}
+
+			if (!confirm(`⚠️ BẠN CÓ CHẮC CHẮN MUỐN HỦY KÍCH HOẠT & XÓA ${targetList.length} BẢN GHI ĐANG HIỂN THỊ TRÊN BẢNG?\nHành động này sẽ xóa dữ liệu người dùng trên Firestore!`)) {
+				return;
+			}
+
+			showBatchProcessProgress("Đang hủy kích hoạt và xóa tài khoản...");
+			let deletedCount = 0;
+			const db = firebase.firestore();
+
+			try {
+				const idsToRemove = new Set();
+
+				for (let i = 0; i < targetList.length; i++) {
+					const acc = targetList[i];
+					const userDocId = String(acc.docId || acc.userDocId || acc.id || acc.code || "").trim();
+					const email = String(acc.email || "").toLowerCase().trim();
+
+					updateBatchProcessProgress(i + 1, targetList.length, `Đang xóa: ${acc.fullName || userDocId}`);
+
+					if (userDocId) {
+						// 1. Xóa document trong users
+						await db.collection("organizations").doc(orgId).collection("users").doc(userDocId).delete();
+						idsToRemove.add(userDocId);
+					}
+
+					if (email && email.includes("@")) {
+						// 2. Xóa document trong emails
+						try {
+							await db.collection("emails").doc(email).delete();
+						} catch (e) {}
+					}
+
+					deletedCount++;
+				}
+
+				// Cập nhật bộ nhớ RAM
+				if (Array.isArray(window.currentLoadedEntities)) {
+					window.currentLoadedEntities = window.currentLoadedEntities.filter(item => {
+						const itemId = String(item.docId || item.id || item.code || "").trim();
+						return !idsToRemove.has(itemId);
+					});
+				}
+				window.currentFilteredEntities = [];
+
+				alert(`Đã xóa thành công ${deletedCount} thực thể!`);
+				if (typeof renderEntityTableRows === "function") {
+					renderEntityTableRows(window.currentLoadedEntities);
+				}
+			} catch (err) {
+				alert("Lỗi khi xóa: " + err.message);
+			} finally {
+				hideBatchProcessProgress();
+			}
+		}
+
+	window.deactivateAndDeleteFilteredAccounts = deactivateAndDeleteFilteredAccounts;
+
+	function normalizeMember(item) {
+		if (!item) return null;
+		const docId = String(item.docId || item.userDocId || item.id || item.uid || item.code || "").trim();
+		const code = String(item.code || item.memberId || item.id || "").trim();
+		const uid = String(item.uid || item.authUid || "").trim();
+		if (!docId && !code) return null;
+		return {
+			...item,
+			id: docId || code,
+			docId: docId || code,
+			code: code,
+			uid: uid,
+			fullName: item.fullName || item.displayName || item.name || "",
+			category: item.category || "",
+			email: item.email || "",
+			role: item.role || "",
+			activated: item.activated === true,
+			authUid: item.authUid || ""
+		};
+	}
+
+	window.normalizeMember = normalizeMember;
+	function updateArrayItem(array, updatedItem) {
+		if (!Array.isArray(array) || !updatedItem) return array;
+		const normalized = normalizeMember(updatedItem);
+		if (!normalized) return array;
+		const index = array.findIndex(item => {
+			const itemDocId = String(item.docId || item.userDocId || item.id || "").trim();
+			const itemCode = String(item.code || "").trim();
+			return (normalized.docId && itemDocId === normalized.docId) || (normalized.code && itemCode === normalized.code);
+		});
+		if (index >= 0) {
+			array[index] = { ...array[index], ...normalized };
+		} else {
+			array.push(normalized);
+		}
+		return array;
+	}
+
+	function syncOneUserToCaches(updatedUser) {
+		const orgId = window.currentOrgIdGlobal;
+		const normalized = normalizeMember(updatedUser);
+		if (!normalized) return;
+
+		if (Array.isArray(window.currentLoadedEntities)) {
+			updateArrayItem(window.currentLoadedEntities, normalized);
+		}
+		if (Array.isArray(window.currentFilteredEntities)) {
+			updateArrayItem(window.currentFilteredEntities, normalized);
+		}
+
+		if (window.cachedUsersMap && typeof window.cachedUsersMap === "object") {
+			const possibleKeys = [normalized.docId, normalized.id, normalized.code, normalized.uid].filter(Boolean);
+			let existingKey = possibleKeys.find(key => Object.prototype.hasOwnProperty.call(window.cachedUsersMap, key));
+			if (!existingKey) existingKey = normalized.docId || normalized.code;
+			if (existingKey) {
+				window.cachedUsersMap[existingKey] = { ...(window.cachedUsersMap[existingKey] || {}), ...normalized };
+			}
+		}
+
+		if (Array.isArray(window.card2CachedMembers)) updateArrayItem(window.card2CachedMembers, normalized);
+		if (Array.isArray(window.card3CachedMembers)) updateArrayItem(window.card3CachedMembers, normalized);
+	}
+
+	window.syncOneUserToCaches = syncOneUserToCaches;
 
 	
 	// Mở rộng hàm switchAdminTab để khi Admin bấm vào Thẻ 1 thì tự động nạp dữ liệu
@@ -5000,10 +4667,11 @@ async function handleCreateSchoolAdmin(event) {
 			return;
 		}
 
-		// 2. Thu thập cấu hình KPI chung
-		const scoreWeight = scoreWeightInput ? parseFloat(scoreWeightInput.value) || 0 : 0;
-		const kpiWeekly = kpiWeeklyInput ? parseInt(kpiWeeklyInput.value) || 0 : 0;
-		const kpiMonthly = kpiMonthlyInput ? parseInt(kpiMonthlyInput.value) || 0 : 0;
+		// 2. Thu thập cấu hình KPI chung (Nếu isKpi = false thì ép về 0)
+		const scoreWeight = isKpi ? (scoreWeightInput ? parseFloat(scoreWeightInput.value) || 0 : 0) : 0;
+		const kpiWeekly = isKpi ? (kpiWeeklyInput ? parseInt(kpiWeeklyInput.value) || 0 : 0) : 0;
+		const kpiMonthly = isKpi ? (kpiMonthlyInput ? parseInt(kpiMonthlyInput.value) || 0 : 0) : 0;
+
 
 		// 3. Thu thập danh sách tùy chọn (nếu là kiểu 'options') và ma trận kpiOptions tương ứng
 		let optionsArray = [];
@@ -5021,10 +4689,11 @@ async function handleCreateSchoolAdmin(event) {
 					const optMonthly = row.querySelector(".opt-kpi-monthly")?.value || kpiMonthly;
 
 					kpiOptionsMap[optValue] = {
-						scoreWeight: parseFloat(optWeight) || 0,
-						kpiWeekly: parseInt(optWeekly) || 0,
-						kpiMonthly: parseInt(optMonthly) || 0
+						scoreWeight: isKpi ? (parseFloat(optWeight) || 0) : 0,
+						kpiWeekly: isKpi ? (parseInt(optWeekly) || 0) : 0,
+						kpiMonthly: isKpi ? (parseInt(optMonthly) || 0) : 0
 					};
+
 				}
 			});
 		}
@@ -5090,6 +4759,57 @@ async function handleCreateSchoolAdmin(event) {
 			if (typeof renderModuleFieldsCheckboxes === 'function') {
 				renderModuleFieldsCheckboxes();
 			}
+
+			// 🌟 ĐỒNG BỘ FIELD VỪA SỬA SANG TẤT CẢ CÁC MODULE ĐANG SỬ DỤNG FIELD NÀY
+            const modulesSnap = await db.collection("organizations")
+                .doc(orgId)
+                .collection("modules")
+                .get();
+
+            const syncPromises = [];
+            modulesSnap.forEach(modDoc => {
+                const modData = modDoc.data() || {};
+                const modFields = Array.isArray(modData.fields) ? modData.fields : [];
+                let hasChanged = false;
+
+                const updatedFields = modFields.map(f => {
+                    const fKey = typeof f === "string" ? f : f?.key;
+                    if (fKey === fieldKey) {
+                        hasChanged = true;
+                        return { ...fieldData };
+                    }
+                    return f;
+                });
+
+                if (hasChanged) {
+                    syncPromises.push(
+                        modDoc.ref.update({
+                            fields: updatedFields,
+                            updatedAt: fieldData.updatedAt
+                        })
+                    );
+
+                    // Cập nhật luôn cache RAM của danh sách module (nếu đang có)
+                    if (typeof cachedModulesList !== "undefined" && Array.isArray(cachedModulesList)) {
+                        const modIdx = cachedModulesList.findIndex(m => m.id === modDoc.id);
+                        if (modIdx !== -1) {
+                            cachedModulesList[modIdx] = {
+                                ...cachedModulesList[modIdx],
+                                fields: updatedFields,
+                                updatedAt: fieldData.updatedAt
+                            };
+                        }
+                    }
+                }
+            });
+
+            if (syncPromises.length > 0) {
+                await Promise.all(syncPromises);
+                if (typeof renderModulesTable === "function" && typeof cachedModulesList !== "undefined") {
+                    renderModulesTable(cachedModulesList);
+                }
+            }
+
 
 		} catch (error) {
 			console.error("Lỗi khi lưu trường thông tin:", error);
@@ -6655,7 +6375,6 @@ async function handleCreateSchoolAdmin(event) {
 	  try {
 		// 2. Lấy OrgId của đơn vị thông qua hàm phụ trợ và biến toàn cục
 		const orgId = typeof ensureOrgId === 'function' ? await ensureOrgId() : currentOrgIdGlobal;
-		console.log("🏢 OrgId hiện tại:", orgId);
 		
 		if (!orgId) {
 		  container.innerHTML = '<div style="padding: 10px; text-align: center; color: red; font-size: 0.9em;">Không tìm thấy thông tin đơn vị hoặc chưa đăng nhập.</div>';
@@ -15432,15 +15151,7 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 
 			cache.todayStr = new Date().toLocaleDateString('en-CA');
 
-			console.log(
-				"[EmployeeCache] Đã reset cache:",
-				{
-					orgId,
-					academicId,
-					todayStr: cache.todayStr
-				}
-			);
-
+			
 		} else if (!cache.todayStr) {
 
 			// Trường hợp cache đã có org/năm học
@@ -15982,10 +15693,7 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 
 			} else {
 
-				console.log(
-					`[EmployeeCache] Đang tải config module ${moduleId}...`
-				);
-
+				
 				const moduleDoc = await db
 					.collection("organizations")
 					.doc(orgId)
@@ -16106,13 +15814,6 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 
 
 				cache.loadedModules[moduleId] = todayStr;
-
-
-				console.log(
-					`[EmployeeCache] Đã cache ${
-						recordsSnapshot.size
-					} records cho module ${moduleId}.`
-				);
 			}
 
 
@@ -16212,17 +15913,6 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 			);
 
 
-			console.log(
-				"[EmployeeCache] Render hoàn tất:",
-				{
-					moduleId: moduleId,
-					users: entities.length,
-					records: Object.keys(moduleRecords).length,
-					fromCache: moduleAlreadyLoaded && !forceRefresh
-				}
-			);
-
-
 		} catch (err) {
 
 			console.error(
@@ -16271,10 +15961,18 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 			if (fieldKey && window.cachedSchemaFields) {
 				const schemaMatch = window.cachedSchemaFields.find(s => s.key === fieldKey);
 				if (schemaMatch) {
-					fieldObj.type = fieldObj.type || schemaMatch.type || "text";
-					fieldObj.options = fieldObj.options || schemaMatch.options || [];
-					fieldObj.label = fieldObj.label || schemaMatch.label || fieldKey;
-				}
+                    fieldObj.type = schemaMatch.type || fieldObj.type || "text";
+                    fieldObj.options = Array.isArray(schemaMatch.options)
+                        ? schemaMatch.options
+                        : (fieldObj.options || []);
+                    fieldObj.label = schemaMatch.label || fieldObj.label || fieldKey;
+                    fieldObj.isKpi = schemaMatch.isKpi !== undefined ? schemaMatch.isKpi : fieldObj.isKpi;
+                    fieldObj.scoreWeight = schemaMatch.scoreWeight !== undefined ? schemaMatch.scoreWeight : fieldObj.scoreWeight;
+                    fieldObj.kpiWeekly = schemaMatch.kpiWeekly !== undefined ? schemaMatch.kpiWeekly : fieldObj.kpiWeekly;
+                    fieldObj.kpiMonthly = schemaMatch.kpiMonthly !== undefined ? schemaMatch.kpiMonthly : fieldObj.kpiMonthly;
+                    fieldObj.kpiOptions = schemaMatch.kpiOptions || fieldObj.kpiOptions || {};
+                }
+
 			}
 			fieldObj.type = fieldObj.type || "text";
 			return fieldObj;
