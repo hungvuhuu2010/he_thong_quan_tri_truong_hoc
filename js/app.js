@@ -174,6 +174,14 @@ async function handleLogin(e) {
 	// Xử lý đăng xuất
 	async function handleLogout() {
 	  try {
+		// Ẩn màn hình ứng dụng & hiện màn hình đăng nhập
+		document.getElementById("app-screen").style.display = "none";
+		document.getElementById("login-screen").style.display = "block";
+
+		// 🌟 BỔ SUNG: ẨN BẢNG TỔNG HỢP DÙNG CHUNG KHI ĐĂNG XUẤT
+		const sharedGrid = document.getElementById("shared-grid-container");
+		if (sharedGrid) sharedGrid.style.display = "none";
+
 		// 1. Thực hiện đăng xuất khỏi Firebase Auth
 		await firebase.auth().signOut();
 
@@ -289,6 +297,13 @@ async function handleLogin(e) {
 							role: uData.role || "STUDENT" // 🌟 Bổ sung role (mặc định STUDENT nếu trống)
 						};
 					});
+					
+					window.cachedUsersMapContext = {
+						orgId: String(orgId || "").trim(),
+						uid: String(user.uid || "").trim(),
+						email: email
+					};
+
 
 				} catch (err) {
 					console.warn("⚠️ [DEBUG LOGIN] Lỗi khi cache bảng users:", err);
@@ -471,101 +486,117 @@ async function getAcademicYearDocRef() {
 	}
 	
 	
+// setupMemberUI
+	// ============================================================
+	// HÀM SETUPMEMBERUI ĐÃ ĐƯỢC GỢP VÀ CHUẨN HÓA (ĐẶT TẠI MỘT VỊ TRÍ DUY NHẤT)
+	// Xóa bỏ 2 khối khai báo cũ tại dòng 474 và dòng 1143, thay bằng khối này.
+	// ============================================================
 	async function setupMemberUI(userData, orgId, authUser) {
-    document.getElementById("login-screen").style.display = "none";
-    document.getElementById("app-screen").style.display = "block";
+		document.getElementById("login-screen").style.display = "none";
+		document.getElementById("app-screen").style.display = "block";
 
-    // 1. LƯU THÔNG TIN PHIÊN ĐĂNG NHẬP
-    window.currentOrgIdGlobal = orgId;
-    window.currentUserRoleGlobal = userData.role || "EMPLOYEE";
-    window.currentAcademicYearsGlobal = userData.academicYears || [];
+		// 1. Lưu thông tin phiên đăng nhập toàn cục
+		window.currentOrgIdGlobal = orgId;
+		window.currentUserEmailGlobal = userData.email || authUser.email;
+		window.currentUserNameGlobal = userData.fullName || authUser.email;
+		window.currentUserRoleGlobal = userData.role || "EMPLOYEE";
+		window.currentAcademicYearsGlobal = userData.academicYears || [];
 
-    currentOrgIdGlobal = orgId;
-    currentUserRoleGlobal = userData.role || "EMPLOYEE";
-    currentAcademicYearsGlobal = userData.academicYears || [];
+		// 2. Cập nhật thông tin giao diện người dùng
+		document.getElementById("user-display-name").textContent = userData.fullName || authUser.email;
+		
+		let roleText = "Giáo viên / Nhân sự";
+		if (userData.role === "ADMIN") {
+			roleText = "Quản trị viên Trường";
+		} else if (userData.role === "STUDENT") {
+			roleText = "Học sinh";
+		}
+		document.getElementById("user-role").textContent = roleText;
+		document.getElementById("user-org").textContent = orgId;
 
-    // 2. THÔNG TIN NGƯỜI DÙNG
-    document.getElementById("user-display-name").textContent =
-        userData.fullName || authUser.email;
+		// 3. Ẩn Owner Panel
+		const ownerPanel = document.getElementById("owner-panel");
+		if (ownerPanel) ownerPanel.style.display = "none";
 
-    let roleText = "Giáo viên / Nhân sự";
+		const adminPanel = document.getElementById("admin-panel");
+		const employeePanel = document.getElementById("employee-panel");
 
-    if (userData.role === "ADMIN") {
-        roleText = "Quản trị viên Trường";
-    } else if (userData.role === "STUDENT") {
-        roleText = "Học sinh";
-    }
+		// 4. Phân quyền và mở Panel tương ứng
+		if (userData.role === "ADMIN") {
+			if (adminPanel) adminPanel.style.display = "block";
+			if (employeePanel) employeePanel.style.display = "none";
 
-    document.getElementById("user-role").textContent = roleText;
-    document.getElementById("user-org").textContent = orgId;
+			await initAcademicYears(orgId);
+			if (typeof preloadAdminModules === "function") await preloadAdminModules(orgId);
 
-    // 3. HIỂN THỊ TAB 5 CHO GIÁO VIÊN / NHÂN SỰ
-    // Không áp dụng cho ADMIN và STUDENT.
-    const userRole = String(userData.role || "EMPLOYEE")
-        .trim()
-        .toUpperCase();
+			if (typeof switchAdminTab === 'function') {
+				switchAdminTab('grid');
+			}
+		} else {
+			if (adminPanel) adminPanel.style.display = "none";
+			if (employeePanel) employeePanel.style.display = "block";
 
-    const canViewDepartmentTab =
-        userRole !== "ADMIN" &&
-        userRole !== "STUDENT";
+			// Tự động nạp năm học & hỗ trợ nhân sự
+			if (typeof initEmployeeAcademicYears === "function") {
+				await initEmployeeAcademicYears(orgId);
+			}
+			if (typeof checkAndExpireSupporters === "function") {
+				await checkAndExpireSupporters();
+			}
 
-    const departmentTabButton =
-        document.getElementById("btn-emp-tab-5");
+			// Tự động nạp phân công Lớp CN & Tổ chuyên môn nếu có
+			try {
+				const db = firebase.firestore();
+				let academicYearId = "";
+				const yearsArr = window.currentAcademicYearsGlobal || userData.academicYears || [];
+				if (Array.isArray(yearsArr) && yearsArr.length > 0) {
+					const lastYearItem = yearsArr[yearsArr.length - 1];
+					academicYearId = String(typeof lastYearItem === 'object' && lastYearItem !== null ? (lastYearItem.id || lastYearItem.name || lastYearItem.year) : lastYearItem).trim();
+				}
 
-    const departmentTabContent =
-        document.getElementById("emp-tab-sec-5");
+				const teacherUid = userData.userId || userData.uid || authUser.uid;
+				if (orgId && academicYearId && teacherUid) {
+					const assignDoc = await db.collection("organizations")
+						.doc(orgId)
+						.collection("academicYears")
+						.doc(academicYearId)
+						.collection("assignments")
+						.doc(teacherUid)
+						.get();
 
-    if (departmentTabButton) {
-        departmentTabButton.style.display =
-            canViewDepartmentTab ? "" : "none";
-    }
+					if (assignDoc.exists) {
+						const assignData = assignDoc.data() || {};
+						const hr = assignData.homeroomClasses || assignData.homeroom || [];
+						window.currentTeacherHomerooms = Array.isArray(hr) ? hr : String(hr).split(',').map(s => s.trim()).filter(Boolean);
+					}
+				}
+			} catch (assignErr) {
+				console.warn("Lỗi nạp phân công ban đầu:", assignErr);
+			}
 
-    if (!canViewDepartmentTab && departmentTabContent) {
-        departmentTabContent.style.display = "none";
-    }
+			// 5. Kiểm tra quyền VIP (Kết hợp dữ liệu từ emails và fallback cachedUsersMap)
+            let isVip = userData.isVip === true;
+            if (!isVip && window.cachedUsersMap) {
+                const userEmail = (userData.email || authUser.email || "").toLowerCase().trim();
+                const matchedUser = Object.values(window.cachedUsersMap).find(u => (u.email || "").toLowerCase().trim() === userEmail);
+                if (matchedUser && matchedUser.isVip === true) {
+                    isVip = true;
+                }
+            }
 
-    // 4. OWNER PANEL
-    document.getElementById("owner-panel").style.display = "none";
+            const btnVipTab = document.getElementById("btn-emp-tab-grid");
+            if (btnVipTab) {
+                btnVipTab.style.display = isVip ? "inline-block" : "none";
+            }
 
-    // 5. ADMIN
-    if (userData.role === "ADMIN") {
-        adminPanel.style.display = "block";
-        employeePanel.style.display = "none";
+            if (typeof switchEmpTab === 'function') {
+                await switchEmpTab(1);
+            }
 
-        await initAcademicYears(orgId);
-        await preloadAdminModules(orgId);
 
-        if (typeof switchAdminTab === "function") {
-            switchAdminTab("grid");
-        }
+		}
+	}
 
-        if (typeof initGridCard5 === "function") {
-            await initGridCard5();
-        }
-    }
-
-    // 6. GIÁO VIÊN / NHÂN SỰ / HỌC SINH
-    else {
-        adminPanel.style.display = "none";
-        employeePanel.style.display = "block";
-
-        if (typeof initEmployeeAcademicYears === "function") {
-            await initEmployeeAcademicYears(orgId);
-        }
-
-        // Giữ kiểm tra khi đăng nhập để đồng bộ trạng thái ban đầu.
-        // Kiểm tra bắt buộc trước khi ghi dữ liệu sẽ xử lý riêng
-        // trong saveSingle / saveAll.
-        if (typeof checkAndExpireSupporters === "function") {
-            await checkAndExpireSupporters();
-        }
-
-        // Mặc định mở Tab 1.
-        if (typeof switchEmpTab === "function") {
-            await switchEmpTab(1);
-        }
-    }
-}
 
 
 // ==========================================
@@ -954,6 +985,18 @@ async function handleCreateSchoolAdmin(event) {
 	  // Tải lại dữ liệu của thẻ đang mở hiện tại
 	  reloadActiveAdminTab();
 	}
+	
+	// Bổ sung xóa bớt cache trong LocalStorage khi chuyển đổi năm học
+function clearAdminLocalStorageCache(orgId) {
+	window.isEntitiesCacheLoaded = false;
+	window.card2CachedMembers = [];
+	window.cachedSchemaFields = [];
+	if (orgId) {
+		localStorage.removeItem(`adminEntitiesCache_${orgId}`);
+		localStorage.removeItem(`adminModulesCache_${orgId}`);
+	}
+}
+
 
 	// 3. Hộp thoại thêm năm học mới (Đồng bộ chuẩn giờ Việt Nam)
 	async function promptAddNewAcademicYear() {
@@ -1136,119 +1179,15 @@ async function handleCreateSchoolAdmin(event) {
 		  initMonthlyKPIConfigCard4();
 		}
 	  }
+	  
+	  const sharedGridAdmin = document.getElementById("shared-grid-container");
+		if (sharedGridAdmin) {
+			sharedGridAdmin.style.display = (tabName === 'grid') ? "block" : "none";
+		}
+
 	}
 	
-	//GIAO DIỆN	
-	// 	khung chọn năm học
-	async function setupMemberUI(userData, orgId, authUser) {
-			document.getElementById("login-screen").style.display = "none";
-			document.getElementById("app-screen").style.display = "block";
 
-			// Hiển thị giao diện người dùng
-			document.getElementById("user-display-name").textContent = userData.fullName || authUser.email;
-			document.getElementById("user-role").textContent = userData.role === "ADMIN" ? "Quản trị viên Trường" : "Giáo viên / Nhân sự";
-			document.getElementById("user-org").textContent = orgId;
-
-			// 🌟 LƯU THÔNG TIN NGƯỜI ĐĂNG NHẬP VÀO BIẾN TOÀN CỤC
-			window.currentOrgIdGlobal = orgId;
-			window.currentUserEmailGlobal = userData.email || authUser.email;
-			window.currentUserNameGlobal = userData.fullName || authUser.email;
-
-			document.getElementById("owner-panel").style.display = "none";
-			
-			if (userData.role === "ADMIN") {
-				const adminPanel = document.getElementById("admin-panel");
-				if (adminPanel) adminPanel.style.display = "block";
-				const employeePanel = document.getElementById("employee-panel");
-				if (employeePanel) employeePanel.style.display = "none";
-
-				await initAcademicYears(orgId);
-
-				if (typeof switchAdminTab === 'function') {
-					switchAdminTab('grid');
-				}
-
-			} else {
-				// Giao diện Giáo viên / Nhân sự (Employee)
-				const adminPanel = document.getElementById("admin-panel");
-				if (adminPanel) adminPanel.style.display = "none";
-				const employeePanel = document.getElementById("employee-panel");
-				if (employeePanel) employeePanel.style.display = "block";
-				
-				// 🌟 1. TỰ ĐỘNG NẠP LỚP CHỦ NHIỆM VÀ TỔ CHUYÊN MÔN KHI EMPLOYEE ĐĂNG NHẬP
-				try {
-					const db = firebase.firestore();
-					
-					// Lấy ID năm học hiện tại (phần tử cuối cùng của mảng academicYears)
-					let academicYearId = "";
-					const yearsArr = window.currentAcademicYearsGlobal || userData.academicYears || [];
-					if (Array.isArray(yearsArr) && yearsArr.length > 0) {
-						const lastYearItem = yearsArr[yearsArr.length - 1];
-						academicYearId = String(typeof lastYearItem === 'object' && lastYearItem !== null ? (lastYearItem.id || lastYearItem.name || lastYearItem.year) : lastYearItem).trim();
-					}
-
-					// Lấy UID cá nhân đã được lưu sẵn trong document `emails` (hoặc dùng authUser.uid dự phòng)
-					const teacherUid = userData.userId || userData.uid || authUser.uid;
-
-					if (orgId && academicYearId && teacherUid) {
-						const assignDoc = await db.collection("organizations")
-							.doc(orgId)
-							.collection("academicYears")
-							.doc(academicYearId)
-							.collection("assignments")
-							.doc(teacherUid)
-							.get();
-
-						if (assignDoc.exists) {
-							const assignData = assignDoc.data();
-							
-							// Lấy dữ liệu thô từ trường homeroom hoặc các trường tương đương
-							let rawData = assignData.homeroom || assignData.homeroomClasses || assignData.classes || [];
-							let itemsList = [];
-
-							if (typeof rawData === 'string') {
-								itemsList = rawData.split(',').map(s => s.trim()).filter(Boolean);
-							} else if (Array.isArray(rawData)) {
-								itemsList = rawData;
-							}
-
-							let homeroomClasses = [];
-							let departments = [];
-
-							// 🌟 Phân tách thông minh: Chứa số -> Lớp chủ nhiệm, Không chứa số -> Tổ chuyên môn
-							itemsList.forEach(item => {
-								const val = String(item).trim();
-								if (/\d/.test(val)) {
-									homeroomClasses.push(val);
-								} else {
-									departments.push(val);
-								}
-							});
-
-							window.currentTeacherHomerooms = homeroomClasses;
-							window.currentTeacherDepartments = departments;
-
-							console.log("🎯 Đã nạp phân công thành công:", {
-								homerooms: window.currentTeacherHomerooms,
-								departments: window.currentTeacherDepartments
-							});
-						} else {
-							window.currentTeacherHomerooms = [];
-							window.currentTeacherDepartments = [];
-						}
-					}
-				} catch (err) {
-					console.warn("⚠️ Không thể tải thông tin phân công của giáo viên:", err);
-					window.currentTeacherHomerooms = [];
-					window.currentTeacherDepartments = [];
-				}
-
-				// 2. Tiếp tục khởi tạo các năm học và module của nhân sự
-				if (typeof initEmployeeAcademicYears === 'function') {
-					await initEmployeeAcademicYears(orgId);
-				}
-			}
-		}
 //=======================
 //  ADMIN Panel
 //=======================
@@ -2993,6 +2932,7 @@ async function handleCreateSchoolAdmin(event) {
 	// Mở modal sửa thông tin và điền sẵn dữ liệu cũ
 	async function openEditEntityModal(docId) {
 		const orgId = window.currentOrgIdGlobal;
+		
 		if (!orgId) {
 			alert("Không tìm thấy thông tin tổ chức!");
 			return;
@@ -3029,6 +2969,12 @@ async function handleCreateSchoolAdmin(event) {
 			const emailInput = document.getElementById("edit-entity-email");
 			if (emailInput) emailInput.value = entity.email || "";
 
+			const isVipCheckbox = document.getElementById("edit-entity-is-vip");
+			if (isVipCheckbox) {
+				isVipCheckbox.checked = Boolean(entity.isVip);
+			}
+
+			
 			// Hiển thị modal lên giao diện
 			const modal = document.getElementById("edit-entity-modal");
 			if (modal) {
@@ -3052,6 +2998,7 @@ async function handleCreateSchoolAdmin(event) {
 	  const newName = document.getElementById("edit-entity-name").value.trim();
 	  const newCategory = document.getElementById("edit-entity-category").value.trim();
 	  const newEmail = document.getElementById("edit-entity-email").value.trim();
+	  const isVip = document.getElementById("edit-entity-is-vip") ? document.getElementById("edit-entity-is-vip").checked : false;
 
 	  if (!newName) {
 		alert("Họ và tên không được để trống!");
@@ -3067,33 +3014,44 @@ async function handleCreateSchoolAdmin(event) {
 
 		const docRef = db.collection("organizations").doc(orgId).collection("users").doc(docId);
 
-		// Cập nhật dữ liệu lên Firestore
+		// Cập nhật Firestore users
 		await docRef.update({
 		  fullName: newName,
 		  category: newCategory,
 		  email: newEmail,
+		  isVip: isVip,
 		  updatedAt: getVietnamTimestamp()
 		});
 
-		// Cập nhật trực tiếp vào mảng cache trong RAM (giúp không phải gọi đọc lại Firebase)
+		// 🌟 BỔ SUNG: Đồng bộ isVip sang collection "emails" để khi Nhân viên đăng nhập sẽ nhận được thuộc tính isVip ngay
+		if (newEmail && newEmail.includes("@")) {
+		  try {
+			await db.collection("emails").doc(newEmail.toLowerCase().trim()).set({
+			  isVip: isVip
+			}, { merge: true });
+		  } catch (e) {
+			console.warn("Lỗi đồng bộ isVip sang collection emails:", e);
+		  }
+		}
+
+		// Cập nhật RAM Cache
 		const index = currentLoadedEntities.findIndex(item => item.id === docId);
 		if (index !== -1) {
 		  currentLoadedEntities[index].fullName = newName;
 		  currentLoadedEntities[index].category = newCategory;
 		  currentLoadedEntities[index].email = newEmail;
+		  currentLoadedEntities[index].isVip = isVip;
 		}
 
-		// Đóng modal và vẽ lại bảng ngay lập tức
 		closeEditEntityModal();
 		syncAdminAssignmentsCacheFromEntities();
 		renderEntityTableRows(currentLoadedEntities);
 
 		if (typeof saveAdminEntitiesToLocalStorage === "function" && window.currentOrgIdGlobal) {
-			saveAdminEntitiesToLocalStorage(window.currentOrgIdGlobal, window.currentLoadedEntities);
+		  saveAdminEntitiesToLocalStorage(window.currentOrgIdGlobal, window.currentLoadedEntities);
 		}
 
 		alert("Cập nhật thông tin thành công!");
-
 	  } catch (error) {
 		console.error("Lỗi khi cập nhật bản ghi:", error);
 		alert("Lỗi khi lưu thay đổi: " + error.message);
@@ -11954,13 +11912,6 @@ async function loadGridSection3Monthly(forceRefresh = false) {
 					return;
 				}
 
-				console.log("📥 [MONTHLY RECORD]", {
-					moduleId,
-					recordId,
-					rawEntityId,
-					entityId
-				});
-
 				// -------------------------------------------------
 				// 4. CHỈ LẤY RECORD TRONG THÁNG
 				// -------------------------------------------------
@@ -15048,163 +14999,151 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 
 	// 🌟 1. Chuyển đổi qua lại giữa các Tab của Nhân viên (Từ 1 đến 5)
 	async function switchEmpTab(tabIndex) {
+	const orgId = window.currentOrgIdGlobal;
+	if (orgId && typeof ensureUsersCacheLoaded === "function") {
+		ensureUsersCacheLoaded(orgId);
+	}
 
-		const orgId = window.currentOrgIdGlobal;
-		if (orgId) ensureUsersCacheLoaded(orgId);
-		
+	const sharedGrid = document.getElementById("shared-grid-container");
+	const secGrid = document.getElementById("admin-sec-grid");
 
-		// ============================================================
-		// 1. ĐÓNG TẤT CẢ CÁC TAB
-		// ============================================================
-
+	// ============================================================
+	// 1. KHI CHỌN TAB BẢNG TỔNG HỢP (VIP / GRID)
+	// ============================================================
+	if (tabIndex === 'grid' || tabIndex === 6) {
+		// Ẩn nội dung các tab 1..5 của Nhân sự
 		for (let i = 1; i <= 5; i++) {
-
-			const tabContent =
-				document.getElementById(`emp-tab-sec-${i}`);
-
-			const tabBtn =
-				document.getElementById(`btn-emp-tab-${i}`);
-
-			if (tabContent) {
-				tabContent.style.display = "none";
-			}
-
+			const tabContent = document.getElementById(`emp-tab-sec-${i}`);
+			const tabBtn = document.getElementById(`btn-emp-tab-${i}`);
+			if (tabContent) tabContent.style.display = "none";
 			if (tabBtn) {
 				tabBtn.style.background = "#e9ecef";
 				tabBtn.style.color = "#333";
 			}
 		}
 
-
-		// ============================================================
-		// 2. HIỂN THỊ TAB ĐƯỢC CHỌN
-		// ============================================================
-
-		const activeContent =
-			document.getElementById(`emp-tab-sec-${tabIndex}`);
-
-		const activeBtn =
-			document.getElementById(`btn-emp-tab-${tabIndex}`);
-
-		if (activeContent) {
-			activeContent.style.display = "block";
+		// Highlight nút VIP
+		const btnVip = document.getElementById("btn-emp-tab-grid");
+		if (btnVip) {
+			btnVip.style.background = "#0d6efd";
+			btnVip.style.color = "white";
 		}
 
-		if (activeBtn) {
-			activeBtn.style.background = "#0d6efd";
-			activeBtn.style.color = "white";
+		// 🌟 BẬT KHỐI CONTAINER CHUNG VÀ SECTION NỘI DUNG BÊN TRONG
+		if (sharedGrid) sharedGrid.style.display = "block";
+		if (secGrid) secGrid.style.display = "block";
+		
+		// TỰ ĐỘNG NẠP DANH SÁCH BÀI TOÁN & DỮ LIỆU TỔNG HỢP CHO VIP
+		if (typeof loadModulesIntoSelect === "function") loadModulesIntoSelect();
+		if (typeof reloadAllGridSections === "function") reloadAllGridSections(true);
+
+		return;
+	}
+
+	// ============================================================
+	// 2. KHI CHỌN CÁC TAB NHÂN SỰ 1..5
+	// ============================================================
+	// Ẩn Bảng tổng hợp dùng chung & Section nội dung bên trong
+	if (sharedGrid) sharedGrid.style.display = "none";
+	if (secGrid) secGrid.style.display = "none";
+
+	const btnVip = document.getElementById("btn-emp-tab-grid");
+	if (btnVip) {
+		btnVip.style.background = "#e9ecef";
+		btnVip.style.color = "#333";
+	}
+
+	// Đóng và bật các tab 1..5 theo tabIndex
+	for (let i = 1; i <= 5; i++) {
+		const tabContent = document.getElementById(`emp-tab-sec-${i}`);
+		const tabBtn = document.getElementById(`btn-emp-tab-${i}`);
+
+		if (tabContent) {
+			tabContent.style.display = i === tabIndex ? "block" : "none";
 		}
-
-
-		// ============================================================
-		// 3. TAB EMPLOYEE ENTRY
-		// ============================================================
-
-		if (tabIndex === 1) {
-
-			if (
-				typeof refreshAndRenderEmployeeData === "function"
-			) {
-				await refreshAndRenderEmployeeData();
-			}
-
-
-			/*
-			 * Sau khi load xong, bảo đảm các state toàn cục
-			 * phản ánh đúng dữ liệu hiện tại.
-			 */
-
-			if (
-				typeof currentEmployeeEntities !== "undefined"
-			) {
-				window.currentEmployeeEntitiesGlobal =
-					Array.isArray(currentEmployeeEntities)
-						? [...currentEmployeeEntities]
-						: [];
-			}
-
-			if (
-				typeof currentModuleConfig !== "undefined"
-			) {
-				window.currentEmployeeModuleConfigGlobal =
-					currentModuleConfig || {};
-			}
-
-			if (
-				window.currentEmployeeModuleConfigGlobal &&
-				Array.isArray(
-					window.currentEmployeeModuleConfigGlobal.fields
-				)
-			) {
-				window.currentEmployeeDynamicFieldsGlobal =
-					[
-						...window.currentEmployeeModuleConfigGlobal.fields
-					];
-			}
-		}
-
-
-		// ============================================================
-		// 4. TAB HOMEROOM
-		// ============================================================
-
-		else if (tabIndex === 4) {
-
-			if (
-				typeof loadHomeroomClassData === "function"
-			) {
-				await loadHomeroomClassData();
-			}
-		}
-
-
-		// ============================================================
-		// 5. TAB AUDIT LOG
-		// ============================================================
-
-		else if (tabIndex === 3) {
-			await window.initEmployeeAuditMonitorTab();
-		}
-
-
-		// ============================================================
-		// 6. TAB DEPARTMENT
-		// ============================================================
-
-		else if (tabIndex === 5) {
-
-			if (
-				typeof loadDepartmentData === "function"
-			) {
-				await loadDepartmentData();
-			}
+		if (tabBtn) {
+			tabBtn.style.background = i === tabIndex ? "#0d6efd" : "#e9ecef";
+			tabBtn.style.color = i === tabIndex ? "white" : "#333";
 		}
 	}
+
+	// Kích hoạt dữ liệu tương ứng theo tab (giữ nguyên logic cũ)
+	if (tabIndex === 1) {
+		if (typeof refreshAndRenderEmployeeData === "function") {
+			await refreshAndRenderEmployeeData();
+		}
+	} else if (tabIndex === 2) {
+		if (typeof loadPersonalStatusData === "function") {
+			await loadPersonalStatusData();
+		}
+	} else if (tabIndex === 3) {
+		if (typeof window.initEmployeeAuditMonitorTab === "function") {
+			await window.initEmployeeAuditMonitorTab();
+		}
+	} else if (tabIndex === 4) {
+		if (typeof loadHomeroomClassData === "function") {
+			await loadHomeroomClassData();
+		}
+	} else if (tabIndex === 5) {
+		if (typeof loadDepartmentData === "function") {
+			await loadDepartmentData();
+		}
+	}
+}
+
+
 
 	
 	
 	// Hàm khởi tạo danh sách năm học cho Employee Panel đọc trực tiếp từ sub-collection `academicYears`
-	async function initEmployeeAcademicYears(orgId) {
+	window.employeeAcademicYearsCache = window.employeeAcademicYearsCache || {};
+
+	async function initEmployeeAcademicYears(orgId, forceRefresh = false) {
 		const selectElement = document.getElementById("emp-academic-year-select");
 		if (!selectElement) return;
 
 		selectElement.innerHTML = `<option value="">Đang tải năm học...</option>`;
 
 		let academicYearsList = [];
+		const cacheKey = `empAcademicYears_${orgId}`;
 
-		try {
-			const db = firebase.firestore();
-			// Truy vấn vào sub-collection academicYears của tổ chức
-			const snapshot = await db.collection("organizations").doc(orgId).collection("academicYears").get();
-
-			if (!snapshot.empty) {
-				snapshot.forEach(doc => {
-					// Lấy ID của document (hoặc một trường tên là id/name tùy cấu trúc bạn lưu)
-					academicYearsList.push(doc.id);
-				});
+		if (!forceRefresh) {
+			if (Array.isArray(window.employeeAcademicYearsCache[orgId]) && window.employeeAcademicYearsCache[orgId].length > 0) {
+				academicYearsList = [...window.employeeAcademicYearsCache[orgId]];
+			} else {
+				try {
+					const rawLs = localStorage.getItem(cacheKey);
+					if (rawLs) {
+						const parsed = JSON.parse(rawLs);
+						if (Array.isArray(parsed) && parsed.length > 0) {
+							academicYearsList = parsed;
+							window.employeeAcademicYearsCache[orgId] = [...parsed];
+						}
+					}
+				} catch (_) {}
 			}
-		} catch (err) {
-			console.error("Lỗi khi tải danh sách năm học:", err);
+		}
+
+		if (academicYearsList.length === 0 || forceRefresh) {
+			try {
+				const db = firebase.firestore();
+				const snapshot = await db.collection("organizations").doc(orgId).collection("academicYears").get();
+
+				if (!snapshot.empty) {
+					snapshot.forEach(doc => {
+						academicYearsList.push(doc.id);
+					});
+				}
+
+				if (academicYearsList.length > 0) {
+					window.employeeAcademicYearsCache[orgId] = [...academicYearsList];
+					try {
+						localStorage.setItem(cacheKey, JSON.stringify(academicYearsList));
+					} catch (_) {}
+				}
+			} catch (err) {
+				console.error("Lỗi khi tải danh sách năm học:", err);
+			}
 		}
 
 		selectElement.innerHTML = "";
@@ -15214,24 +15153,21 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 			return;
 		}
 
-		// Sắp xếp danh sách năm học nếu cần (ví dụ từ mới nhất đến cũ hơn)
 		academicYearsList.sort().reverse();
-
-		// Lưu vào biến toàn cục để các hàm khác có thể dùng chung
 		window.currentAcademicYearsGlobal = academicYearsList;
 
-		// Đổ danh sách năm học vào thẻ select
 		academicYearsList.forEach((yearId, index) => {
 			const option = document.createElement("option");
 			option.value = yearId;
-			option.textContent = yearId; // Hiển thị tên năm học (ví dụ: 2026-2027)
+			option.textContent = yearId;
 			if (index === 0) option.selected = true;
 			selectElement.appendChild(option);
 		});
 
-		// Sau khi nạp xong năm học, tiến hành khởi tạo tiếp các module/nhiệm vụ
 		await initEmployeeModules();
 	}
+
+
 	
 	
 	// ============================================================
@@ -15365,6 +15301,11 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 	// LƯU TRỮ LOCAL STORAGE
 	// 1. Hàm nén và lưu Users Map vào LocalStorage (chỉ lưu 5 trường tối thiểu)
 	function saveUsersMapToLocalStorage(orgId, usersArray) {
+		if (!orgId || !Array.isArray(usersArray)) return;
+		const authUser = firebase.auth && firebase.auth().currentUser;
+		const email = (authUser && authUser.email) ? authUser.email.toLowerCase().trim() : "guest";
+		const storageKey = `cachedUsersMap_${orgId}_${email}`;
+
 		const usersMap = {};
 		usersArray.forEach(u => {
 			const key = u.code || u.id;
@@ -15378,14 +15319,35 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 				};
 			}
 		});
-		localStorage.setItem(`cachedUsersMap_${orgId}`, JSON.stringify(usersMap));
+		try {
+			localStorage.setItem(storageKey, JSON.stringify(usersMap));
+			console.log(`⚡ [EmployeeCache] Đã lưu cache thành công vào LocalStorage (${storageKey})`);
+		} catch (e) {
+			console.warn("[EmployeeCache] Lỗi lưu LocalStorage:", e);
+		}
 	}
 
 	// 2. Hàm đọc Users Map từ LocalStorage
 	function getUsersMapFromLocalStorage(orgId) {
-		const data = localStorage.getItem(`cachedUsersMap_${orgId}`);
-		return data ? JSON.parse(data) : null;
+		if (!orgId) return null;
+		const authUser = firebase.auth && firebase.auth().currentUser;
+		const email = (authUser && authUser.email) ? authUser.email.toLowerCase().trim() : "guest";
+		const scopedKey = `cachedUsersMap_${orgId}_${email}`;
+		const legacyKey = `cachedUsersMap_${orgId}`;
+
+		try {
+			const scopedData = localStorage.getItem(scopedKey);
+			if (scopedData) return JSON.parse(scopedData);
+
+			const legacyData = localStorage.getItem(legacyKey);
+			return legacyData ? JSON.parse(legacyData) : null;
+		} catch (e) {
+			console.warn("[EmployeeCache] Lỗi đọc LocalStorage:", e);
+			return null;
+		}
 	}
+
+
 
 	// 3. Ví dụ ghép vào Record / AuditLog (Tra cứu O(1))
 	function mapRecordWithUserInfo(record, usersMap) {
@@ -15404,33 +15366,64 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 
 	window.ensureUsersCacheLoaded = function(orgId) {
 		try {
-			const targetOrgId = orgId || window.currentOrgIdGlobal || "";
+			const targetOrgId = String(orgId || window.currentOrgIdGlobal || "").trim();
 			if (!targetOrgId) return {};
 
-			// 1. Kiểm tra RAM
-			if (window.cachedUsersMap && typeof window.cachedUsersMap === 'object' && Object.keys(window.cachedUsersMap).length > 0) {
+			const authUser = firebase.auth && firebase.auth().currentUser;
+			const uid = String((authUser && authUser.uid) || window.currentUserUid || "").trim();
+			const email = String(
+				(authUser && authUser.email) || window.currentUserEmailGlobal || ""
+			).trim().toLowerCase();
+
+			// Không có định danh đăng nhập thì tuyệt đối không dùng cache RAM cũ.
+			if (!uid && !email) {
+				window.cachedUsersMap = {};
+				window.cachedUsersMapContext = null;
+				return {};
+			}
+
+			const currentContext = window.cachedUsersMapContext || {};
+			const contextMatches =
+				String(currentContext.orgId || "").trim() === targetOrgId &&
+				String(currentContext.uid || "").trim() === uid &&
+				String(currentContext.email || "").trim().toLowerCase() === email;
+
+			// Chỉ tái sử dụng RAM khi đúng tổ chức và đúng tài khoản.
+			if (
+				contextMatches &&
+				window.cachedUsersMap &&
+				typeof window.cachedUsersMap === "object" &&
+				!Array.isArray(window.cachedUsersMap) &&
+				Object.keys(window.cachedUsersMap).length > 0
+			) {
 				return window.cachedUsersMap;
 			}
 
-			// 2. Đọc từ LocalStorage nếu RAM trống
-			const authUser = firebase.auth && firebase.auth().currentUser;
-			const email = (authUser && authUser.email) ? authUser.email.toLowerCase().trim() : "guest";
+			// Context không khớp hoặc thiếu metadata: loại bỏ RAM cũ trước khi đọc LS.
+			window.cachedUsersMap = {};
+			window.cachedUsersMapContext = null;
+
+			if (!email) return {};
 			const storageKey = `cachedUsersMap_${targetOrgId}_${email}`;
-			
 			const rawData = localStorage.getItem(storageKey);
-			if (rawData) {
-				window.cachedUsersMap = JSON.parse(rawData) || {};
-				console.log("⚡ [EmployeeCache] Nạp lại users từ LocalStorage thành công khi F5!");
+			if (!rawData) return {};
+
+			const parsedData = JSON.parse(rawData);
+			if (!parsedData || typeof parsedData !== "object" || Array.isArray(parsedData)) {
+				return {};
 			}
+
+			window.cachedUsersMap = parsedData;
+			window.cachedUsersMapContext = { orgId: targetOrgId, uid, email };
+			console.log("⚡ [EmployeeCache] Nạp users từ LocalStorage đúng tổ chức/tài khoản.");
+			return window.cachedUsersMap;
 		} catch (e) {
-			console.warn("Lỗi nạp cache từ LocalStorage:", e);
-			window.cachedUsersMap = window.cachedUsersMap || {};
+			console.warn("Lỗi nạp cache users:", e);
+			window.cachedUsersMap = {};
+			window.cachedUsersMapContext = null;
+			return {};
 		}
-		return window.cachedUsersMap || {};
 	};
-
-
-
 
 
 	// KẾT THÚC KHỐI LƯU TRỮ LOCAL STORAGE
@@ -15804,10 +15797,11 @@ async function searchIndividualAuditSheet(forceRefresh = false) {
 						cache.users.push(uObj);
 						window.cachedUsersMap[doc.id] = uObj;
 					});
-					if (typeof saveUsersToLocalStorage === "function") {
-						saveUsersToLocalStorage(window.cachedUsersMap);
-					}
+					
+					// Đã sửa: Gọi đúng hàm saveUsersMapToLocalStorage và truyền đúng orgId + danh sách users
+					saveUsersMapToLocalStorage(orgId, cache.users);
 				}
+
 			}
 
 
@@ -24884,23 +24878,51 @@ async function loadPotentialAssistantsForHelp(orgId, academicYearId, moduleId, c
 			return;
 		}
 
+		const authUser = firebase.auth && firebase.auth().currentUser;
+		const currentEmail = authUser && authUser.email ? authUser.email.toLowerCase().trim() : "";
+
+		if (typeof window.ensureUsersCacheLoaded === "function") {
+			window.ensureUsersCacheLoaded(orgId);
+		}
+
+		const ramUsersArray =
+			(Array.isArray(window.employeeDataCache?.users) && window.employeeDataCache.users.length > 0)
+				? window.employeeDataCache.users
+				: (window.cachedUsersMap && Object.keys(window.cachedUsersMap).length > 0
+					? Object.entries(window.cachedUsersMap).map(([id, u]) => ({ id, ...u }))
+					: []);
+
+		if (ramUsersArray.length > 0) {
+			cachedAllHelpUsers = ramUsersArray
+				.map(data => {
+					const email = String(data.email || "").toLowerCase().trim();
+					const fullName = data.fullName || data.displayName || data.name || data.id || "";
+					const category = data.category || data.className || data.role || "Nhân sự";
+					return { id: data.id || email, email, name: fullName, category };
+				})
+				.filter(u => u.email && u.email !== currentEmail);
+
+			renderHelpUserList(cachedAllHelpUsers);
+			return;
+		}
+
 		container.innerHTML = `<i style="color: #6c757d; font-size: 0.9em;">⏳ Đang tải danh sách đồng nghiệp...</i>`;
 
 		try {
 			const db = firebase.firestore();
 			const usersSnap = await db.collection("organizations").doc(orgId).collection("users").get();
-			
+
 			cachedAllHelpUsers = [];
-			const authUser = firebase.auth().currentUser;
-			const currentEmail = authUser && authUser.email ? authUser.email.toLowerCase().trim() : "";
+			const rawUsersForCache = [];
 
 			usersSnap.forEach(doc => {
-				const data = doc.data();
-				const email = (data.email || "").toLowerCase().trim();
-				const fullName = data.fullName || doc.id;
+				const data = doc.data() || {};
+				const email = String(data.email || "").toLowerCase().trim();
+				const fullName = data.fullName || data.displayName || data.name || doc.id;
 				const category = data.category || data.className || data.role || "Nhân sự";
 
-				// Không đưa chính tài khoản đang đăng nhập vào danh sách tự nhờ hỗ trợ
+				rawUsersForCache.push({ id: doc.id, code: data.code || doc.id, ...data });
+
 				if (email && email !== currentEmail) {
 					cachedAllHelpUsers.push({
 						id: doc.id,
@@ -24911,8 +24933,11 @@ async function loadPotentialAssistantsForHelp(orgId, academicYearId, moduleId, c
 				}
 			});
 
-			renderHelpUserList(cachedAllHelpUsers);
+			if (typeof saveUsersMapToLocalStorage === "function" && rawUsersForCache.length > 0) {
+				saveUsersMapToLocalStorage(orgId, rawUsersForCache);
+			}
 
+			renderHelpUserList(cachedAllHelpUsers);
 		} catch (error) {
 			console.error("Lỗi tải danh sách người dùng hỗ trợ:", error);
 			container.innerHTML = `<span style="color: red; font-size: 0.9em;">Không thể tải danh sách đồng nghiệp.</span>`;
